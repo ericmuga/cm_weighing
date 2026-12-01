@@ -138,7 +138,7 @@
 
             <div class="form-group">
                 <label for="from_location_code">From Location</label>
-                <select name="from_location_code" id="from_location_code" class="form-control select2" required>
+                <select id="from_location_code" class="form-control select2" onchange="syncFromLocation()" required>
                     <option disabled value="" {{ old('from_location_code') ? '' : 'selected' }}>Select Transfer from Location</option>
                     @foreach ($transfer_locations as $location)
                         <option value="{{ $location->location_code }}" {{ old('from_location_code') == $location->location_code ? 'selected' : '' }}>
@@ -146,6 +146,7 @@
                         </option>
                     @endforeach
                 </select>
+                <input type="hidden" name="from_location_code" id="from_location_code_hidden" value="{{ old('from_location_code', '') }}">
             </div>
 
             <div class="form-group">
@@ -267,7 +268,8 @@
 
         updateTare();
 
-        // toggleVehicleInput();
+        toggleVehicleInput();
+        updateDescription();
     });
 
     const tareInput = document.getElementById('tare_weight');
@@ -317,6 +319,9 @@
         } else {
             vehichleFormGroup.setAttribute('hidden', true);
             vehichleInput.removeAttribute('required');
+            if (sendLocation == 'B4400') {
+                vehichleInput.value = '';
+            }
         }
     }
 
@@ -386,7 +391,22 @@
     function updateDescription(event) {
         const itemCode = document.getElementById('item_code').value;
         const description = document.getElementById('description');
+
         description.value = itemCode;
+
+        if (/^(BK|BJ)/i.test(itemCode)) {
+            $('#from_location_code').val('B3535').trigger('change');
+            $('#from_location_code').prop('disabled', true).trigger('change');
+            document.getElementById('from_location_code_hidden').value = 'B3535';
+        } else {
+            $('#from_location_code').prop('disabled', false).trigger('change');
+            syncFromLocation();
+        }
+    }
+
+    function syncFromLocation() {
+        document.getElementById('from_location_code_hidden').value =
+            document.getElementById('from_location_code').value;
     }
 </script>
 @endsection

@@ -117,6 +117,10 @@ class StockController extends Controller
             $manual_weight = 1;
         }
 
+        if ($request->to_location_code == 'B4400') {
+            $request->merge(['vehicle_no' => '--']);
+        }
+
         if ($request->to_location_code == "FCL") {
             $transfer_type = "external";
             $data = $request->all();
