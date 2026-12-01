@@ -165,6 +165,38 @@ class StockController extends Controller
         }
     }
 
+    public function printTransfer(Transfer $transfer)
+    {
+        $transfer = DB::table('transfers')
+            ->leftJoin('items', 'transfers.item_code', '=', 'items.code')
+            ->leftJoin('users', 'transfers.user_id', '=', 'users.id')
+            ->where('transfers.id', $transfer->id)
+            ->select(
+                'transfers.*',
+                'items.description as item_description',
+                'users.username as issued_by'
+            )
+            ->first();
+
+        abort_if(!$transfer, 404);
+
+        $locations = DB::table('transfer_locations')
+            ->whereIn('location_code', [
+                $transfer->from_location_code,
+                $transfer->to_location_code,
+            ])
+            ->pluck('name', 'location_code');
+
+        $fromLocationName = $locations[$transfer->from_location_code] ?? $transfer->from_location_code;
+        $toLocationName = $locations[$transfer->to_location_code] ?? $transfer->to_location_code;
+
+        return view('stocks.print_transfer', compact(
+            'transfer',
+            'fromLocationName',
+            'toLocationName'
+        ));
+    }
+
     public function transferUpdate(Request $request, Helpers $helpers) {
         try {
             Transfer::where('id', $request->transfer_id)

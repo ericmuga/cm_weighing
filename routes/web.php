@@ -78,6 +78,7 @@ Route::prefix('QA')->group(function () {
 Route::prefix('stock')->group(function () {
     Route::get('/', [StockController::class, 'dashboard'])->name('stocks_dashboard');
     Route::get('/transfers/issue', [StockController::class, 'transfersIssue'])->name('stock_transfers_issue');
+    Route::get('/transfers/{transfer}/print', [StockController::class, 'printTransfer'])->name('print_transfer');
     Route::get('/transfers/receive', [StockController::class, 'transfersReceive'])->name('stock_transfers_receive');
     Route::post('/transfer/save', [StockController::class, 'saveTransfer'])->name('save_transfer');
     Route::post('/transfers/update', [StockController::class, 'transferUpdate'])->name('transfer_update');

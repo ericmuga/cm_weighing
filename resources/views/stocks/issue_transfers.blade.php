@@ -214,6 +214,7 @@
                     <th>Narration</th>
                     <th>Issued By</th>
                     <th>Created At</th>
+                    <th>Document</th>
                 </tr>
             </thead>
             <tbody>
@@ -233,6 +234,12 @@
                         <td>{{ $transfer->narration }}</td>
                         <td>{{ $transfer->issuer }}</td>
                         <td>{{ \Carbon\Carbon::parse($transfer->created_at)->format('d/m/Y H:i') }}</td>
+                        <td>
+                            <a href="{{ route('print_transfer', $transfer->id) }}" target="_blank"
+                                class="btn btn-sm btn-outline-primary" title="Print IDT document">
+                                <i class="fas fa-print"></i> Print
+                            </a>
+                        </td>
                     </tr>
                 @endforeach
             </tbody>
@@ -252,6 +259,7 @@
                     <th>Narration</th>
                     <th>Issued By</th>
                     <th>Created At</th>
+                    <th>Document</th>
                 </tr>
             </tfoot>
         </table>
