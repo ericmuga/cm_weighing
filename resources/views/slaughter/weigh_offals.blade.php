@@ -217,7 +217,7 @@
                 </tfoot>
                 <tbody id="weighedEntries">
                     @foreach($entries as $entry)
-                        <tr>
+                        <tr data-recorded-date="{{ \Carbon\Carbon::parse($entry->created_at)->toDateString() }}">
                             <td>{{ $loop->iteration }}</td>
                             <td>{{ $entry->product_code }}</td>
                             <td>{{ $entry->product_name }}</td>
@@ -444,6 +444,7 @@
 
             const productCode = $('#weigh_product_code').val();
             const customerName = $('#weigh_customer_id option:selected').text().trim();
+            const currentDate = @json(today()->toDateString());
 
             // Determine column indexes by header labels (robust to layout changes)
             const headers = $('#example1 thead tr th').toArray().map(th => th.innerText.trim());
@@ -458,8 +459,13 @@
                 const cells = entry.children;
                 const entryProductCode = cells[productCodeIdx]?.innerText?.trim();
                 const entryCustomerName = cells[customerIdx]?.innerText?.trim();
+                const entryRecordedDate = entry.dataset.recordedDate;
 
-                if (entryProductCode === productCode && entryCustomerName === customerName) {
+                if (
+                    entryProductCode === productCode &&
+                    entryCustomerName === customerName &&
+                    entryRecordedDate === currentDate
+                ) {
                     totalCounts += 1;
                 }
             });
