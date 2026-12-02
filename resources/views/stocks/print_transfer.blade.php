@@ -112,22 +112,14 @@
 
         .signature-table td {
             width: 50%;
-            height: 82px;
             border: 1px solid #333;
             padding: 8px;
             vertical-align: top;
         }
 
-        .signature-line {
-            margin-top: 48px;
-            border-top: 1px solid #111;
-            text-align: center;
-            padding-top: 4px;
+        .signatory {
+            margin-top: 8px;
             font-weight: bold;
-        }
-
-        .stamp-box {
-            min-height: 50px;
         }
 
         .footer {
@@ -234,6 +226,16 @@
                 <td class="label">Created At</td>
                 <td>{{ \Carbon\Carbon::parse($transfer->created_at)->format('d/m/Y H:i:s') }}</td>
             </tr>
+            <tr>
+                <td class="label">Received By</td>
+                <td>{{ $transfer->kitchen_receiver_name ?? $transfer->received_by_name ?? '-' }}</td>
+                <td class="label">Received At</td>
+                <td>
+                    {{ $transfer->received_date
+                        ? \Carbon\Carbon::parse($transfer->received_date)->format('d/m/Y H:i:s')
+                        : '-' }}
+                </td>
+            </tr>
         </table>
 
         <section class="signatures">
@@ -241,29 +243,18 @@
                 <tr>
                     <td>
                         Issued By
-                        <div style="margin-top: 18px; font-weight: bold;">{{ $transfer->issued_by ?? '-' }}</div>
-                        <div class="signature-line">Signature / Date</div>
+                        <div class="signatory">{{ $transfer->issued_by ?? '-' }}</div>
                     </td>
-                    <td>
-                        Approved By
-                        <div class="signature-line">Name / Signature / Date</div>
-                    </td>
-                </tr>
-                <tr>
                     <td>
                         Received By
-                        <div class="signature-line">Name / Signature / Date</div>
-                    </td>
-                    <td>
-                        Official Stamp
-                        <div class="stamp-box"></div>
+                        <div class="signatory">{{ $transfer->kitchen_receiver_name ?? $transfer->received_by_name ?? '-' }}</div>
                     </td>
                 </tr>
             </table>
         </section>
 
         <footer class="footer">
-            <span>Transfer document for IDT No. {{ $transfer->id }}</span>
+            <span>System generated document &mdash; IDT No. {{ $transfer->id }}</span>
             <span>Printed: {{ now()->format('d/m/Y H:i:s') }}</span>
         </footer>
     </main>

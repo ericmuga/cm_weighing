@@ -43,6 +43,13 @@
                                 Scale settings - Transfers
                             </a>
                         </li>
+                        @if(\App\Models\KitchenReceiver::canManage(auth()->user()->username ?? null))
+                            <li>
+                                <a href="{{ route('kitchen_receivers') }}" class="dropdown-item">
+                                    Kitchen receivers
+                                </a>
+                            </li>
+                        @endif
                     </ul>
                 </li>
                 <li class="nav-item dropdown">

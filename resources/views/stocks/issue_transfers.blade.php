@@ -5,8 +5,10 @@
     <h3 class="card-header">
         Stocks | Issue Transfers
     </h3>
-    <form id="transfers-form" class="card-group m-4 text-center form-prevent-multiple-submits" onsubmit="saveTransfer()" action="{{ route('save_transfer') }}" method="POST">   
+    <form id="transfers-form" class="card-group m-4 text-center form-prevent-multiple-submits" action="{{ route('save_transfer') }}" method="POST">
         @csrf
+        <input type="hidden" id="kitchen_receiver_id" name="kitchen_receiver_id" value="{{ old('kitchen_receiver_id') }}">
+        <input type="hidden" id="kitchen_receiver_verified" value="0">
         <div class="card p-4">
             <div class="form-group">
                 <label for="item_code">Product</label>
@@ -151,7 +153,7 @@
 
             <div class="form-group">
                 <label for="to_location_code">To Location</label>
-                <select class="form-control select2" name="to_location_code" id="to_location_code" required onchange="toggleVehicleInput()">
+                <select class="form-control select2" name="to_location_code" id="to_location_code" required onchange="toggleVehicleInput(true)">
                     <!-- <option value="" {{ old('to_location_code') == '' ? 'selected' : '' }} >Select Transfer to Location</option>
                     <option value="B1020" {{ old('to_location_code') == 'B1020' ? 'selected' : '' }}>Slaughter</option>
                     <option value="B1570" {{ old('to_location_code') == 'B1570' ? 'selected' : '' }}>Butchery</option>
@@ -166,6 +168,12 @@
                     @endforeach
                     <option value="FCL" {{ old('to_location_code') == 'FCL' ? 'selected' : '' }}>FCL</option>
                 </select>
+            </div>
+
+            <div id="kitchen-receiver-status-group" class="form-group d-none">
+                <label for="kitchen-receiver-status">Kitchen Receiver Verification</label>
+                <input type="text" id="kitchen-receiver-status" class="form-control is-valid" value="" readonly>
+                <small class="form-text text-success">Verified successfully. You can now click Save.</small>
             </div>
 
             <div id="vehicle-form-group" class="form-group" hidden>
@@ -184,7 +192,58 @@
             </button>
             
         </div>
-    </form> 
+    </form>
+</div>
+
+<div class="modal fade" id="kitchenReceiptModal" tabindex="-1" role="dialog" aria-labelledby="kitchenReceiptModalLabel"
+    aria-hidden="true">
+    <div class="modal-dialog" role="document">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title" id="kitchenReceiptModalLabel">Confirm Kitchen Receipt</h5>
+                <button type="button" class="close" data-dismiss="modal" aria-label="Close">
+                    <span aria-hidden="true">&times;</span>
+                </button>
+            </div>
+            <div class="modal-body">
+                <p class="text-muted">
+                    Select the receiver and enter their registered ID number to confirm and receive this transfer.
+                </p>
+                @if($errors->has('kitchen_receiver_id'))
+                    <div class="alert alert-danger">{{ $errors->first('kitchen_receiver_id') }}</div>
+                @endif
+                <div class="form-group">
+                    <label for="kitchen-receiver-select">Receiver</label>
+                    <select class="form-control" id="kitchen-receiver-select" required
+                        onchange="clearKitchenReceiverVerification()">
+                        <option value="">Select receiver</option>
+                        @foreach($kitchenReceivers as $receiver)
+                            <option value="{{ $receiver->id }}"
+                                {{ old('kitchen_receiver_id') == $receiver->id ? 'selected' : '' }}>
+                                {{ $receiver->name }}{{ $receiver->employee_number ? ' - ' . $receiver->employee_number : '' }}
+                            </option>
+                        @endforeach
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label for="kitchen-receiver-identity"> Verification Pin</label>
+                    <input type="text" class="form-control kitchen-masked-input" id="kitchen-receiver-identity"
+                        name="kitchen_verification_value" autocomplete="off" autocorrect="off" autocapitalize="off"
+                        spellcheck="false" data-lpignore="true" data-1p-ignore="true" data-form-type="other"
+                        minlength="4" maxlength="100" required>
+                </div>
+                <div id="kitchen-receipt-error" class="text-danger small"></div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" data-dismiss="modal">Cancel</button>
+                <button type="button" id="confirm-kitchen-receipt" class="btn btn-success"
+                    onclick="confirmKitchenReceipt()">
+                    <span class="confirm-label">Confirm & Receive</span>
+                    <span class="spinner-border spinner-border-sm d-none" role="status" aria-hidden="true"></span>
+                </button>
+            </div>
+        </div>
+    </div>
 </div>
 
 <hr>
@@ -237,8 +296,11 @@
                         <td>{{ \Carbon\Carbon::parse($transfer->created_at)->format('d/m/Y H:i') }}</td>
                         <td>
                             <span class="badge badge-{{ $transfer->received_date ? 'success' : 'info' }}">
-                                {{ $transfer->received_date ? 'Received' : 'Pending recept' }}
+                                {{ $transfer->received_date ? 'Received' : 'Pending receipt' }}
                             </span>
+                            @if($transfer->kitchen_receiver_name)
+                                <small class="d-block text-muted">by {{ $transfer->kitchen_receiver_name }}</small>
+                            @endif
                         </td>
                         <td>
                             <a href="{{ route('print_transfer', $transfer->id) }}" target="_blank"
@@ -274,17 +336,46 @@
 </div>
 @endsection
 
+@section('styles')
+<style>
+    /* Masked like a password, but not a password field so browsers don't offer to save it */
+    .kitchen-masked-input {
+        -webkit-text-security: disc;
+        text-security: disc;
+    }
+</style>
+@endsection
+
 @section('scripts')
 <script>
+    let kitchenVerificationPending = false;
+    let transferSubmissionPending = false;
+
      $(document).ready(function () {
-        $('.form-prevent-multiple-submits').on('submit', function(){
-            $(".btn-prevent-multiple-submits").attr('disabled', true);
+        $('#transfers-form').on('submit', function(event) {
+            if (transferSubmissionPending || kitchenVerificationPending || !validateTransferForm(this)) {
+                event.preventDefault();
+                return;
+            }
+
+            if (document.getElementById('to_location_code').value === 'B4400' &&
+                (!isKitchenReceiverVerified())) {
+                event.preventDefault();
+                $('#kitchenReceiptModal').modal('show');
+                return;
+            }
+
+            setTransferSubmitting(true);
         });
 
         updateTare();
 
         toggleVehicleInput();
         updateDescription();
+
+        @if($errors->has('kitchen_receiver_id'))
+            $('#kitchenReceiptModal').modal('show');
+        @endif
     });
 
     const tareInput = document.getElementById('tare_weight');
@@ -324,7 +415,7 @@
         }
     }
 
-    function toggleVehicleInput() {
+    function toggleVehicleInput(userInitiated = false) {
         const vehichleFormGroup = document.getElementById('vehicle-form-group');
         const vehichleInput = document.getElementById('vehicle_no');
         const sendLocation = document.getElementById('to_location_code').value;
@@ -336,8 +427,25 @@
             vehichleInput.removeAttribute('required');
             if (sendLocation == 'B4400') {
                 vehichleInput.value = '';
+                if (userInitiated && !isKitchenReceiverVerified()) {
+                    $('#kitchenReceiptModal').modal('show');
+                }
+            } else {
+                clearKitchenReceiverVerification();
             }
         }
+    }
+
+    function isKitchenReceiverVerified() {
+        return document.getElementById('kitchen_receiver_verified').value === '1' &&
+            Boolean(document.getElementById('kitchen_receiver_id').value);
+    }
+
+    function clearKitchenReceiverVerification() {
+        document.getElementById('kitchen_receiver_verified').value = '0';
+        document.getElementById('kitchen_receiver_id').value = '';
+        document.getElementById('kitchen-receiver-status').value = '';
+        document.getElementById('kitchen-receiver-status-group').classList.add('d-none');
     }
 
     function getNet() {
@@ -391,15 +499,106 @@
         }
     }
 
-    function saveTransfer() {
-        // ensure weight is entered
-        if (!formData.get('reading') || !formData.get('net_weight')) {
-            throw new Error('Please enter weight');
+    function validateTransferForm(form) {
+        const reading = document.getElementById('reading').value;
+        const netWeight = document.getElementById('net_weight').value;
+        const fromLocation = document.getElementById('from_location_code_hidden').value;
+        const toLocation = document.getElementById('to_location_code').value;
+
+        if (!form.checkValidity()) {
+            form.reportValidity();
+            return false;
         }
 
-        // ensure from and to locations are not the same
-        if (formData.get('from_location_code') == formData.get('to_location_code')) {
-            throw new Error('From and To locations cannot be the same');
+        if (!reading || !netWeight) {
+            alert('Please enter weight.');
+            return false;
+        }
+
+        if (fromLocation === toLocation) {
+            alert('From and To locations cannot be the same.');
+            return false;
+        }
+
+        return true;
+    }
+
+    function setKitchenConfirming(pending) {
+        kitchenVerificationPending = pending;
+        const button = document.getElementById('confirm-kitchen-receipt');
+        button.disabled = pending;
+        button.querySelector('.confirm-label').classList.toggle('d-none', pending);
+        button.querySelector('.spinner-border').classList.toggle('d-none', !pending);
+        document.getElementById('kitchen-receiver-select').disabled = pending;
+        document.getElementById('kitchen-receiver-identity').disabled = pending;
+    }
+
+    function setTransferSubmitting(pending) {
+        transferSubmissionPending = pending;
+        const button = document.getElementById('save-btn');
+        button.disabled = pending;
+        button.querySelector('.fa-paper-plane').classList.toggle('d-none', pending);
+
+        let spinner = button.querySelector('.spinner-border');
+        if (!spinner) {
+            spinner = document.createElement('span');
+            spinner.className = 'spinner-border spinner-border-sm mr-1';
+            spinner.setAttribute('role', 'status');
+            spinner.setAttribute('aria-hidden', 'true');
+            button.prepend(spinner);
+        }
+        spinner.classList.toggle('d-none', !pending);
+    }
+
+    async function confirmKitchenReceipt() {
+        const receiver = document.getElementById('kitchen-receiver-select');
+        const identity = document.getElementById('kitchen-receiver-identity');
+        const error = document.getElementById('kitchen-receipt-error');
+
+        if (kitchenVerificationPending) {
+            return;
+        }
+
+        if (!receiver.value || !identity.value.trim()) {
+            error.textContent = 'Select a receiver and enter their ID number.';
+            return;
+        }
+
+        error.textContent = '';
+        setKitchenConfirming(true);
+
+        try {
+            const response = await fetch(@json(route('verify_kitchen_receiver')), {
+                method: 'POST',
+                headers: {
+                    'Accept': 'application/json',
+                    'Content-Type': 'application/json',
+                    'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').content
+                },
+                body: JSON.stringify({
+                    kitchen_receiver_id: receiver.value,
+                    kitchen_receiver_identity: identity.value.trim()
+                })
+            });
+            const data = await response.json();
+
+            if (!response.ok || !data.success) {
+                error.textContent = data.message || 'Unable to verify the selected receiver.';
+                return;
+            }
+
+            document.getElementById('kitchen_receiver_id').value = receiver.value;
+            document.getElementById('kitchen_receiver_verified').value = '1';
+            const receiverName = receiver.options[receiver.selectedIndex].text.trim();
+            document.getElementById('kitchen-receiver-status').value = receiverName + ' verified';
+            document.getElementById('kitchen-receiver-status-group').classList.remove('d-none');
+            identity.value = '';
+            $('#kitchenReceiptModal').modal('hide');
+            toastr.success(receiverName + ' verified successfully. You can now save.', 'Kitchen receipt');
+        } catch (exception) {
+            error.textContent = 'Unable to verify the receiver. Please try again.';
+        } finally {
+            setKitchenConfirming(false);
         }
     }
 

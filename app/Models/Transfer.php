@@ -21,7 +21,13 @@ class Transfer extends Model
         'received_weight',
         'received_pieces',
         'received_by',
+        'kitchen_receiver_id',
         'received_date',
         'vehicle_no',
     ];
+
+    public function kitchenReceiver()
+    {
+        return $this->belongsTo(KitchenReceiver::class);
+    }
 }

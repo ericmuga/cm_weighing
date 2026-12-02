@@ -7,6 +7,7 @@ use App\Http\Controllers\QAController;
 use App\Http\Controllers\SlaughterController;
 use App\Http\Controllers\StockController;
 use App\Http\Controllers\CustomerController;
+use App\Http\Controllers\KitchenReceiverController;
 use Illuminate\Support\Facades\Route;
 use Rap2hpoutre\LaravelLogViewer\LogViewerController;
 
@@ -80,8 +81,15 @@ Route::prefix('stock')->group(function () {
     Route::get('/transfers/issue', [StockController::class, 'transfersIssue'])->name('stock_transfers_issue');
     Route::get('/transfers/{transfer}/print', [StockController::class, 'printTransfer'])->name('print_transfer');
     Route::get('/transfers/receive', [StockController::class, 'transfersReceive'])->name('stock_transfers_receive');
+    Route::post('/transfers/kitchen-receiver/verify', [StockController::class, 'verifyKitchenReceiver'])
+        ->middleware('throttle:10,1')
+        ->name('verify_kitchen_receiver');
     Route::post('/transfer/save', [StockController::class, 'saveTransfer'])->name('save_transfer');
     Route::post('/transfers/update', [StockController::class, 'transferUpdate'])->name('transfer_update');
+    Route::get('/settings/kitchen-receivers', [KitchenReceiverController::class, 'index'])->name('kitchen_receivers');
+    Route::post('/settings/kitchen-receivers', [KitchenReceiverController::class, 'store'])->name('kitchen_receivers_store');
+    Route::put('/settings/kitchen-receivers/{receiver}', [KitchenReceiverController::class, 'update'])->name('kitchen_receivers_update');
+    Route::delete('/settings/kitchen-receivers/{receiver}', [KitchenReceiverController::class, 'destroy'])->name('kitchen_receivers_destroy');
     Route::get('/records', [StockController::class, 'stockTake'])->name('stock_take');
     Route::post('/records/save', [StockController::class, 'stockUpdate'])->name('stock_update');
     Route::get('/idt/report', [StockController::class, 'idtLinesReport'])->name('idt_lines_report');

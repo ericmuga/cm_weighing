@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Exports\IDTLinesExport;
 use App\Exports\IDTSummaryExport;
 use App\Models\Helpers;
+use App\Models\KitchenReceiver;
 use App\Models\Transfer;
 use App\Models\Item;
 use App\Models\Stock;
@@ -13,6 +14,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Log;
 use Maatwebsite\Excel\Facades\Excel;
 use Illuminate\Support\Facades\Session;
@@ -77,23 +79,38 @@ class StockController extends Controller
                 ->get();
         });
 
+        $kitchenReceivers = KitchenReceiver::where('active', true)
+            ->orderBy('name')
+            ->get(['id', 'name', 'employee_number']);
+
         $transfers = DB::table('transfers')
         ->whereDate('transfers.created_at', '>=', today()->subDays(2))
         ->leftJoin('items', 'transfers.item_code', '=', 'items.code')
         ->leftJoin('users', 'transfers.user_id', '=', 'users.id')
         ->leftJoin('transfer_locations as from_locations', 'transfers.from_location_code', '=', 'from_locations.location_code')
         ->leftJoin('transfer_locations as to_locations', 'transfers.to_location_code', '=', 'to_locations.location_code')
+        ->leftJoin('kitchen_receivers', 'transfers.kitchen_receiver_id', '=', 'kitchen_receivers.id')
         ->select(
             'transfers.*',
             'items.description as item_description',
             'users.username as issuer',
             'from_locations.name as from_location_name',
-            'to_locations.name as to_location_name'
+            'to_locations.name as to_location_name',
+            'kitchen_receivers.name as kitchen_receiver_name'
         )
         ->orderBy('transfers.created_at', 'desc')
         ->get();
 
-        return view('stocks.issue_transfers', compact('title','configs', 'transfer_locations', 'products', 'transfers', 'helpers', 'vessels'));
+        return view('stocks.issue_transfers', compact(
+            'title',
+            'configs',
+            'transfer_locations',
+            'products',
+            'transfers',
+            'helpers',
+            'vessels',
+            'kitchenReceivers'
+        ));
         
     }
 
@@ -119,14 +136,74 @@ class StockController extends Controller
         
     }
 
+    public function verifyKitchenReceiver(Request $request)
+    {
+        $validated = $request->validate([
+            'kitchen_receiver_id' => 'required|integer|exists:kitchen_receivers,id',
+            'kitchen_receiver_identity' => 'required|string|max:100',
+        ]);
+
+        $receiver = KitchenReceiver::where('id', $validated['kitchen_receiver_id'])
+            ->where('active', true)
+            ->first();
+
+        $identifier = KitchenReceiver::normalizeIdentifier($validated['kitchen_receiver_identity']);
+        if (!$receiver || !Hash::check($identifier, $receiver->identity_hash)) {
+            return response()->json([
+                'success' => false,
+                'message' => 'The ID number does not match the selected receiver.',
+            ], 422);
+        }
+
+        Session::put('kitchen_receiver_verification', [
+            'receiver_id' => $receiver->id,
+            'verified_at' => now()->timestamp,
+        ]);
+
+        return response()->json([
+            'success' => true,
+            'receiver' => $receiver->name,
+        ]);
+    }
+
     public function saveTransfer(Request $request, Helpers $helpers) {
+        $validated = $request->validate([
+            'item_code' => 'required|string|max:20',
+            'batch_no' => 'nullable|string|max:20',
+            'reading' => 'required|numeric|min:0',
+            'net_weight' => 'required|numeric|min:0',
+            'no_of_pieces' => 'nullable|integer|min:0',
+            'from_location_code' => 'required|string|max:10',
+            'to_location_code' => 'required|string|max:10|different:from_location_code',
+            'narration' => 'nullable|string|max:255',
+            'vehicle_no' => 'nullable|string|max:50',
+            'kitchen_receiver_id' => 'required_if:to_location_code,B4400|nullable|integer|exists:kitchen_receivers,id',
+        ]);
+
         $manual_weight = 0;
         if ($request->manual_weight == 'on') {
             $manual_weight = 1;
         }
 
-        if ($request->to_location_code == 'B4400') {
-            $request->merge(['vehicle_no' => '--']);
+        $kitchenReceiver = null;
+        if ($validated['to_location_code'] === 'B4400') {
+            $verification = Session::get('kitchen_receiver_verification', []);
+            $verificationIsCurrent = isset($verification['receiver_id'], $verification['verified_at'])
+                && (int) $verification['receiver_id'] === (int) $validated['kitchen_receiver_id']
+                && (int) $verification['verified_at'] >= now()->subMinutes(5)->timestamp;
+
+            $kitchenReceiver = KitchenReceiver::where('id', $validated['kitchen_receiver_id'])
+                ->where('active', true)
+                ->first();
+
+            if (!$verificationIsCurrent || !$kitchenReceiver) {
+                return back()
+                    ->withErrors(['kitchen_receiver_id' => 'Receiver verification expired. Please verify the receiver again.'])
+                    ->withInput();
+            }
+
+            Session::forget('kitchen_receiver_verification');
+            $validated['vehicle_no'] = '--';
         }
 
         if ($request->to_location_code == "FCL") {
@@ -148,18 +225,22 @@ class StockController extends Controller
 
         try {
             Transfer::create([
-                'item_code'=> $request->item_code,
-                'batch_no'=> $request->batch_no,
-                'scale_reading'=> $request->reading,
-                'net_weight'=> $request->net_weight,
-                'no_of_pieces'=> $request->no_of_pieces,
-                'from_location_code'=> $request->from_location_code,
-                'to_location_code'=> $request->to_location_code,
+                'item_code'=> $validated['item_code'],
+                'batch_no'=> $validated['batch_no'] ?? null,
+                'scale_reading'=> $validated['reading'],
+                'net_weight'=> $validated['net_weight'],
+                'no_of_pieces'=> $validated['no_of_pieces'] ?? null,
+                'from_location_code'=> $validated['from_location_code'],
+                'to_location_code'=> $validated['to_location_code'],
                 'transfer_type'=> $transfer_type,
-                'narration'=> $request->narration,
+                'narration'=> $validated['narration'] ?? null,
                 'manual_weight'=> $manual_weight,
-                'vehicle_no'=> $request->vehicle_no,
+                'vehicle_no'=> $validated['vehicle_no'] ?? null,
                 'user_id' => Auth::id(),
+                'received_weight' => $kitchenReceiver ? $validated['net_weight'] : null,
+                'received_pieces' => $kitchenReceiver ? ($validated['no_of_pieces'] ?? null) : null,
+                'received_date' => $kitchenReceiver ? now() : null,
+                'kitchen_receiver_id' => optional($kitchenReceiver)->id,
             ]);
 
             // return response()->json(['success' => true, 'message' => 'Transfer saved successfully']);
@@ -178,11 +259,15 @@ class StockController extends Controller
         $transfer = DB::table('transfers')
             ->leftJoin('items', 'transfers.item_code', '=', 'items.code')
             ->leftJoin('users', 'transfers.user_id', '=', 'users.id')
+            ->leftJoin('users as receiving_users', 'transfers.received_by', '=', 'receiving_users.id')
+            ->leftJoin('kitchen_receivers', 'transfers.kitchen_receiver_id', '=', 'kitchen_receivers.id')
             ->where('transfers.id', $transfer->id)
             ->select(
                 'transfers.*',
                 'items.description as item_description',
-                'users.username as issued_by'
+                'users.username as issued_by',
+                'receiving_users.username as received_by_name',
+                'kitchen_receivers.name as kitchen_receiver_name'
             )
             ->first();
 
