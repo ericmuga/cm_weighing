@@ -214,6 +214,7 @@
                     <th>Narration</th>
                     <th>Issued By</th>
                     <th>Created At</th>
+                    <th>Status</th>
                     <th>Document</th>
                 </tr>
             </thead>
@@ -227,13 +228,18 @@
                         <td>{{ $transfer->batch_no }}</td>
                         <td>{{ number_format($transfer->scale_reading, 2) }}</td>
                         <td>{{ number_format($transfer->net_weight, 2) }}</td>
-                        <td>{{ $transfer->from_location_code }}</td>
-                        <td>{{ $transfer->to_location_code }}</td>
+                        <td>{{ $transfer->from_location_name ? $transfer->from_location_name . ' (' . $transfer->from_location_code . ')' : $transfer->from_location_code }}</td>
+                        <td>{{ $transfer->to_location_name ? $transfer->to_location_name . ' (' . $transfer->to_location_code . ')' : $transfer->to_location_code }}</td>
                         <td>{{ $transfer->transfer_type }}</td>
                         <td>{{ $transfer->vehicle_no ?? 'N/A' }}</td>
                         <td>{{ $transfer->narration }}</td>
                         <td>{{ $transfer->issuer }}</td>
                         <td>{{ \Carbon\Carbon::parse($transfer->created_at)->format('d/m/Y H:i') }}</td>
+                        <td>
+                            <span class="badge badge-{{ $transfer->received_date ? 'success' : 'info' }}">
+                                {{ $transfer->received_date ? 'Received' : 'Pending recept' }}
+                            </span>
+                        </td>
                         <td>
                             <a href="{{ route('print_transfer', $transfer->id) }}" target="_blank"
                                 class="btn btn-sm btn-outline-primary" title="Print IDT document">
@@ -259,6 +265,7 @@
                     <th>Narration</th>
                     <th>Issued By</th>
                     <th>Created At</th>
+                    <th>Status</th>
                     <th>Document</th>
                 </tr>
             </tfoot>

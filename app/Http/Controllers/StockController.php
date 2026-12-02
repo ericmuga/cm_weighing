@@ -81,7 +81,15 @@ class StockController extends Controller
         ->whereDate('transfers.created_at', '>=', today()->subDays(2))
         ->leftJoin('items', 'transfers.item_code', '=', 'items.code')
         ->leftJoin('users', 'transfers.user_id', '=', 'users.id')
-        ->select('transfers.*', 'items.description as item_description', 'users.username as issuer')
+        ->leftJoin('transfer_locations as from_locations', 'transfers.from_location_code', '=', 'from_locations.location_code')
+        ->leftJoin('transfer_locations as to_locations', 'transfers.to_location_code', '=', 'to_locations.location_code')
+        ->select(
+            'transfers.*',
+            'items.description as item_description',
+            'users.username as issuer',
+            'from_locations.name as from_location_name',
+            'to_locations.name as to_location_name'
+        )
         ->orderBy('transfers.created_at', 'desc')
         ->get();
 
