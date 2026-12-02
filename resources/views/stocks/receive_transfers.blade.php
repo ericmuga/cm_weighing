@@ -11,6 +11,7 @@
             <thead>
                 <tr>
                     <th>#</th>
+                    <th>IDT No</th>
                     <th>Product</th>
                     <th>Batch No.</th>
                     <th>From Location</th>
@@ -24,6 +25,7 @@
                 @foreach ($transfersDue as $transfer)
                     <tr>
                         <td>{{ $loop->iteration }}</td>
+                        <td>{{ $transfer->id }}</td>
                         <td>{{ $transfer->item_code }}</td>
                         <td>{{ $transfer->batch_no }}</td>
                         <td>{{ $transfer->from_location_code }}</td>
@@ -51,6 +53,7 @@
             <tfoot>
                 <tr>
                     <th>#</th>
+                    <th>IDT No</th>
                     <th>Product</th>
                     <th>Batch No.</th>
                     <th>From Location</th>
