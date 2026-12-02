@@ -4,6 +4,17 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Extended History Users
+    |--------------------------------------------------------------------------
+    | Usernames that can view the extended offal history window.
+    */
+    'extended_history_users' => array_values(array_filter(array_map(
+        fn ($username) => strtolower(trim($username)),
+        explode(',', (string) env('OFFALS_EXTENDED_HISTORY_USERS', ''))
+    ))),
+
+    /*
+    |--------------------------------------------------------------------------
     | Hide Grade Prices
     |--------------------------------------------------------------------------
     | BC item codes and unit prices for hide grading (BG1054).

@@ -116,12 +116,16 @@ class SlaughterController extends Controller
             ->when($customer, function ($query, $customer) {
                 return $query->where('offals.customer_id', $customer);
             })
-            ->when(strtolower((string) Session::get('auth_username', '')) === 'ekaranja',
+            ->when(in_array(
+                strtolower((string) Session::get('auth_username', '')),
+                config('offals.extended_history_users', []),
+                true
+            ),
                 function ($query) {
-                    return $query->whereDate('offals.created_at', '>=', today()->subDays(3));
+                    return $query->whereDate('offals.created_at', '>=', today()->subDays(4));
                 },
                 function ($query) {
-                    return $query->whereDate('offals.created_at', today());
+                    return $query->whereDate('offals.created_at', '>=', today()->subDays(1));
                 }
             )
             ->get();
