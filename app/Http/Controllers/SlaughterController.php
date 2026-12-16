@@ -882,9 +882,6 @@ class SlaughterController extends Controller
     public function updateScaleConfigs(Request $request, Helpers $helpers)
     {
         try {
-            // forgetCache weigh_configs
-            $helpers->forgetCache('weigh_configs');
-
             // update
             DB::table('scale_configs')
                 ->where('id', $request->item_id)
@@ -894,6 +891,12 @@ class SlaughterController extends Controller
                     'tareweight' => $request->edit_tareweight,
                     'updated_at' => now(),
                 ]);
+
+            // This form serves every section, so clear each section's cached configs.
+            // Done after the update so a concurrent page load can't re-cache the old values.
+            foreach (['weigh_configs', 'transfer-scale_configs', 'butch-scale_configs'] as $key) {
+                $helpers->forgetCache($key);
+            }
 
             Toastr::success("record {$request->item_name} updated successfully", 'Success');
             return redirect()->back();

@@ -152,7 +152,7 @@
             var id = $(this).data('id');
 
             $('#item_name').val(scale);
-            $('#edit_comport').val(comport);
+            setComportOptions([], comport);
             $('#edit_baud').val(baud);
             $('#edit_tareweight').val(tareweight);
             $('#item_id').val(id);
@@ -161,6 +161,26 @@
         });
 
     });
+
+    // Fill the ComPort list with the given ports and select one of them.
+    // The selected port is always listed, even if the scale service didn't return it.
+    function setComportOptions(ports, selected) {
+        var options = $.map(ports || [], String);
+        selected = selected ? String(selected) : '';
+
+        if (selected && options.indexOf(selected) === -1) {
+            options.unshift(selected);
+        }
+
+        var $select = $('#edit_comport').empty();
+        $.each(options, function (i, port) {
+            $select.append($('<option>').val(port).text(port));
+        });
+
+        if (selected) {
+            $select.val(selected);
+        }
+    }
 
     function getComportList() {
         $.ajax({
@@ -179,12 +199,8 @@
 
                 if (obj.success == true) {
 
-                    var formOptions = "";
-                    $.each(obj.response, function (v) {
-                        var val = obj.response[v];
-                        formOptions += "<option value='" + val + "'>" + val + "</option>";
-                    });
-                    $('#edit_comport').html(formOptions);
+                    // keep the current choice instead of jumping to the first port found
+                    setComportOptions(obj.response, $('#edit_comport').val());
                     $('#comports_success').show();
                     $('#comports_error').hide();
 
