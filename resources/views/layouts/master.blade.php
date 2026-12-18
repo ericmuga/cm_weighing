@@ -28,25 +28,11 @@
     <link rel="stylesheet" href="{{ asset('assets/plugins/select2/css/select2.min.css') }}">
     <link rel="stylesheet"
         href="{{ asset('assets/plugins/select2-bootstrap4-theme/select2-bootstrap4.min.css') }}">
-    <!-- Tempusdominus Bootstrap 4 -->
-    <link rel="stylesheet"
-        href="{{ asset('assets/plugins/tempusdominus-bootstrap-4/css/tempusdominus-bootstrap-4.min.css') }}">
     <!-- iCheck -->
     <link rel="stylesheet"
         href="{{ asset('assets/plugins/icheck-bootstrap/icheck-bootstrap.min.css') }}">
-    <!-- JQVMap -->
-    <link rel="stylesheet" href="{{ asset('assets/plugins/jqvmap/jqvmap.min.css') }}">
     <!-- Theme style -->
     <link rel="stylesheet" href="{{ asset('assets/dist/css/adminlte.min.css') }}">
-    <!-- overlayScrollbars -->
-    <link rel="stylesheet"
-        href="{{ asset('assets/plugins/overlayScrollbars/css/OverlayScrollbars.min.css') }}">
-    <!-- Daterange picker -->
-    <link rel="stylesheet"
-        href="{{ asset('assets/plugins/daterangepicker/daterangepicker.css') }}">
-    <!-- summernote -->
-    <link rel="stylesheet"
-        href="{{ asset('assets/plugins/summernote/summernote-bs4.min.css') }}">
         <!-- axios -->
     <script src="{{ asset('assets/axios.min.js') }}"></script>
 
@@ -93,8 +79,6 @@
     <script src="{{ asset('assets/plugins/jquery/jquery.min.js') }}"></script>
     <!-- Bootstrap 4 -->
     <script src="{{ asset('assets/plugins/bootstrap/js/bootstrap.bundle.min.js') }}"></script>
-    <!-- bs-custom-file-input -->
-    <script src="{{ asset('assets/plugins/bs-custom-file-input/bs-custom-file-input.min.js') }}"></script>
     <!-- DataTables  & Plugins -->
     <script src="{{ asset('assets/plugins/datatables/jquery.dataTables.min.js') }}"></script>
     <script
@@ -113,8 +97,6 @@
         src="{{ asset('assets/plugins/datatables-buttons/js/buttons.bootstrap4.min.js') }}">
     </script>
     <script src="{{ asset('assets/plugins/jszip/jszip.min.js') }}"></script>
-    <script src="{{ asset('assets/plugins/pdfmake/pdfmake.min.js') }}"></script>
-    <script src="{{ asset('assets/plugins/pdfmake/vfs_fonts.js') }}"></script>
     <script src="{{ asset('assets/plugins/datatables-buttons/js/buttons.html5.min.js') }}">
     </script>
     <script src="{{ asset('assets/plugins/datatables-buttons/js/buttons.print.min.js') }}">
@@ -125,34 +107,6 @@
     <script src="{{ asset('assets/plugins/select2/js/select2.full.min.js') }}"></script>
     <!-- AdminLTE App -->
     <script src="{{ asset('assets/dist/js/adminlte.min.js') }}"></script>
-    <!-- jQuery UI 1.11.4 -->
-    <script src="{{ asset('assets/plugins/jquery-ui/jquery-ui.min.js') }}"></script>
-    <script>
-        $.widget.bridge('uibutton', $.ui.button)
-
-    </script>
-    <!-- ChartJS -->
-    <script src="{{ asset('assets/plugins/chart.js/Chart.min.js') }}"></script>
-    <!-- Sparkline -->
-    <script src="{{ asset('assets/plugins/sparklines/sparkline.js') }}"></script>
-    <!-- JQVMap -->
-    <script src="{{ asset('assets/plugins/jqvmap/jquery.vmap.min.js') }}"></script>
-    <script src="{{ asset('assets/plugins/jqvmap/maps/jquery.vmap.usa.js') }}"></script>
-    <!-- jQuery Knob Chart -->
-    <script src="{{ asset('assets/plugins/jquery-knob/jquery.knob.min.js') }}"></script>
-    <!-- daterangepicker -->
-    <script src="{{ asset('assets/plugins/moment/moment.min.js') }}"></script>
-    <script src="{{ asset('assets/plugins/daterangepicker/daterangepicker.js') }}"></script>
-    <!-- Tempusdominus Bootstrap 4 -->
-    <script
-        src="{{ asset('assets/plugins/tempusdominus-bootstrap-4/js/tempusdominus-bootstrap-4.min.js') }}">
-    </script>
-    <!-- Summernote -->
-    <script src="{{ asset('assets/plugins/summernote/summernote-bs4.min.js') }}"></script>
-    <!-- overlayScrollbars -->
-    <script
-        src="{{ asset('assets/plugins/overlayScrollbars/js/jquery.overlayScrollbars.min.js') }}">
-    </script>
 
     <!-- toastr -->
     <script src="{{ asset('assets/toastr.min.js') }}"></script>
@@ -172,85 +126,45 @@
         });
 
 
-         $(function () {
-            $("#example1").DataTable({
-                "columnDefs": [
-                    { "orderable": false, "targets": 'no-sort' } // Disable sorting for columns with the 'no-sort' class
-                ],
-                "responsive": false,
-                "autoWidth": false,
-                "lengthChange": true,                
-                "order": [],
-                "lengthMenu": [
-                    [5, 10, 25, 50, -1],
-                    [5, 10, 25, 50, "All"]
-                ],
-                "buttons": [
-                    {
-                        extend: 'excelHtml5',
-                        exportOptions: {
-                            columns: ':not(.no-export)' // Exclude columns with 'no-export' class
-                        }
-                    },
-                    {
-                        extend: 'pdfHtml5',
-                        exportOptions: {
-                            columns: ':not(.no-export)' // Exclude columns with 'no-export' class
-                        }
-                    },
-                    {
-                        extend: 'csvHtml5',
-                        exportOptions: {
-                            columns: ':not(.no-export)' // Exclude columns with 'no-export' class
-                        }
-                    },
-                    "colvis"
-                ],
-            }).buttons().container().appendTo('#example1_wrapper .col-md-6:eq(0)');
+        // The PDF library is over 2 MB, so it is fetched the first time someone clicks PDF.
+        let pdfLibrary = null;
+        function loadPdfLibrary() {
+            return pdfLibrary ??= $.getScript("{{ asset('assets/plugins/pdfmake/pdfmake.min.js') }}")
+                .then(() => $.getScript("{{ asset('assets/plugins/pdfmake/vfs_fonts.js') }}"))
+                .fail(() => { pdfLibrary = null; toastr.error('Could not load the PDF tool. Try again.'); });
+        }
+        const pdfHtml5 = $.fn.dataTable.ext.buttons.pdfHtml5;
+        $.fn.dataTable.ext.buttons.pdfOnDemand = $.extend({}, pdfHtml5, {
+            available: () => true,
+            action: function (...args) {
+                loadPdfLibrary().then(() => pdfHtml5.action.apply(this, args));
+            }
         });
 
         $(function () {
-            $("#example2").DataTable({
-                "responsive": false,
-                "autoWidth": false,
-                "lengthChange": true,                
-                "order": [],
-                "lengthMenu": [
-                    [5, 10, 25, 50, -1],
-                    [5, 10, 25, 50, "All"]
-                ],
-                // "buttons": ["copy", "csv", "excel", "pdf", "print", "colvis"]
-                "buttons": ["excel", "csv", "pdf", "colvis"]
-            }).buttons().container().appendTo('#example2_wrapper .col-md-6:eq(0)');
-        });
+            const exportOptions = { columns: ':not(.no-export)' };
+            const lengths = { example1: [5, 10, 25, 50], example2: [5, 10, 25, 50], example3: [3, 5, 10, 25, 50], farmersView: [10, 15, 25, 50] };
 
-        $(function () {
-            $("#example3").DataTable({
-                "responsive": false,
-                "autoWidth": false,
-                "lengthChange": true,                
-                "order": [],
-                "lengthMenu": [
-                    [3, 5, 10, 25, 50, -1],
-                    [3, 5, 10, 25, 50, "All"]
-                ],
-                // "buttons": ["copy", "csv", "excel", "pdf", "print", "colvis"]
-                "buttons": ["excel", "csv", "pdf", "colvis"]
-            }).buttons().container().appendTo('#example3_wrapper .col-md-6:eq(0)');
-        });
-        $(function () {
-            $("#farmersView").DataTable({
-                "responsive": false,
-                "autoWidth": false,
-                "lengthChange": true,                
-                "order": [],
-                "lengthMenu": [
-                    [10, 15, 25, 50, -1],
-                    [10, 15, 25, 50, "All"]
-                ],
-                // "buttons": ["copy", "csv", "excel", "pdf", "print", "colvis"]
-                "buttons": ["excel", "csv", "pdf", "colvis"]
-            }).buttons().container().appendTo('#farmersView_wrapper .col-md-6:eq(0)');
+            $.each(lengths, function (id, sizes) {
+                if (!document.getElementById(id)) {
+                    return;
+                }
+                $('#' + id).DataTable({
+                    columnDefs: [{ orderable: false, targets: 'no-sort' }],
+                    responsive: false,
+                    autoWidth: false,
+                    lengthChange: true,
+                    deferRender: true,
+                    order: [],
+                    lengthMenu: [[...sizes, -1], [...sizes, 'All']],
+                    buttons: [
+                        { extend: 'excelHtml5', exportOptions },
+                        { extend: 'pdfOnDemand', exportOptions },
+                        { extend: 'csvHtml5', exportOptions },
+                        'colvis'
+                    ],
+                }).buttons().container().appendTo('#' + id + '_wrapper .col-md-6:eq(0)');
+            });
         });
 
         $(function () {
@@ -258,12 +172,6 @@
             $('.select2').select2()
         });
 
-        //Date picker        
-        var dateToday = new Date();
-        $('#reservationdate').datetimepicker({
-            format: 'L',
-            minDate: dateToday,
-        });
 
     </script>
 

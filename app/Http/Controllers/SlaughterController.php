@@ -130,9 +130,13 @@ class SlaughterController extends Controller
             )
             ->get();
 
+        // Only what the publish dialog needs
+        $publishable = $entries->where('published', 0)->values()
+            ->map->only(['id', 'customer_id', 'customer_code', 'product_code', 'product_name', 'net_weight', 'published', 'created_at']);
+
         $entryCustomers = $entries->pluck('customer_id', 'customer_name')->unique();
 
-        return view('slaughter.weigh_offals', compact('title', 'customers', 'entryCustomers', 'configs', 'offals_products', 'entries', 'helpers'));
+        return view('slaughter.weigh_offals', compact('title', 'customers', 'entryCustomers', 'configs', 'offals_products', 'entries', 'publishable', 'helpers'));
     }
 
     public function saveOffalsWeights(Request $request, Helpers $helpers) {

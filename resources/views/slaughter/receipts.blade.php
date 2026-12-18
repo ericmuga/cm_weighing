@@ -1,5 +1,9 @@
 @extends('layouts.slaughter_master')
 
+@section('styles')
+<link rel="stylesheet" href="{{ asset('assets/plugins/tempusdominus-bootstrap-4/css/tempusdominus-bootstrap-4.min.css') }}">
+@endsection
+
 @section('content')
 
 <div class="div">
@@ -120,4 +124,15 @@
     </div>
     <!-- /.col -->
 </div>
+@endsection
+
+@section('scripts')
+<script src="{{ asset('assets/plugins/moment/moment.min.js') }}"></script>
+<script src="{{ asset('assets/plugins/tempusdominus-bootstrap-4/js/tempusdominus-bootstrap-4.min.js') }}"></script>
+<script>
+    $('#reservationdate').datetimepicker({
+        format: 'L',
+        minDate: moment().startOf('day'),
+    });
+</script>
 @endsection

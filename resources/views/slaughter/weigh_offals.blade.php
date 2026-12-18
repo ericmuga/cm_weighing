@@ -434,6 +434,7 @@
 
     @section('scripts')
     <script>
+        const entriesAll = @json($publishable);
 
         const getWeighedCount = () => {
             console.log('Calculating weighed count...');
@@ -667,7 +668,6 @@
             const input = event.currentTarget;
             customerId = input.value;
 
-            const entriesAll = @json($entries);
             const rawOffals = entriesAll
                 .filter((entry) => entry.customer_id == customerId)
                 .filter((entry) => entry.published == 0)
@@ -697,7 +697,6 @@
         function onPublishDateChange() {
             const customerId = document.getElementById('publish_customer').value;
             const selectedDate = document.getElementById('publish_date').value;
-            const entriesAll = @json($entries);
             const rawOffals = entriesAll
                 .filter((entry) => entry.customer_id == customerId)
                 .filter((entry) => entry.published == 0);
@@ -877,7 +876,7 @@
             const formData = new FormData(form);
             const customerId = formData.get('customer_id');
             const url = form.action;
-            const offals = @json($entries).filter((entry) => entry.customer_id == customerId);
+            const offals = entriesAll.filter((entry) => entry.customer_id == customerId);
             const publishDate = document.getElementById('publish_date').value;
             const offalsForDate = publishDate ? offals.filter(e => String(e.created_at).slice(0,10) === publishDate) : [];
 
@@ -892,7 +891,7 @@
                             'Accept': 'application/json',
                         },
                         body: JSON.stringify({
-                            entries: offalsForDate
+                            entries: offalsForDate.map(e => ({ id: e.id }))
                         })
                     })
                     .then(response => response.json())

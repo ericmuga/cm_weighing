@@ -56,7 +56,7 @@ class StockController extends Controller
         $title = 'Transfers Issue';
 
         $products = Cache::remember('prod_items', now()->addMinutes(120), function () {
-            return Item::get();
+            return Item::get(['id', 'code', 'description']);
         });
 
         $configs = Cache::remember('transfer-scale_configs', now()->addMinutes(120), function () {
@@ -438,7 +438,7 @@ class StockController extends Controller
         ];
 
         $products = Cache::remember('cm_items', now()->addMinutes(120), function () {
-            return Item::all();
+            return Item::get(['id', 'code', 'description']);
         });
 
         return view('stocks.idt_lines_report', compact('title', 'helpers', 'entries', 'locations', 'issuers', 'products'));
@@ -576,7 +576,7 @@ class StockController extends Controller
         ];
 
         $products = Cache::remember('cm_items', now()->addMinutes(120), function () {
-            return Item::all();
+            return Item::get(['id', 'code', 'description']);
         });
 
         return view('stocks.idt_summary_report', compact('title', 'helpers', 'summary', 'locations', 'issuers', 'products'));
