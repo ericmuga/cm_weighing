@@ -21,7 +21,7 @@ class DeboningReportExport implements FromCollection, WithHeadings
     /**
     * @return \Illuminate\Support\Collection
     */
-    public function collection()
+    public function collection(): Collection
     {
         return $this->rows->map(function ($row) {
             return [

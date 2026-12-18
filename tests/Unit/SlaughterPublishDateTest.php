@@ -72,7 +72,6 @@ class SlaughterPublishDateTest extends TestCase
         // Execute
         $controllerRef = new \ReflectionClass(SlaughterController::class);
         $method = $controllerRef->getMethod('writeToDb');
-        $method->setAccessible(true);
         $method->invoke($controller, $data);
 
         $this->assertTrue(true); // If we reach here, expectations were satisfied
