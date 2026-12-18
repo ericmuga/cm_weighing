@@ -8,6 +8,10 @@ class AddAwaitingWeightToQaGradingTable extends Migration
 {
     public function up()
     {
+        if (Schema::hasColumn('qa_grading', 'awaiting_weight')) {
+            return; // already added by hand
+        }
+
         Schema::table('qa_grading', function (Blueprint $table) {
             // True when the scorecard produced a provisional suggestion only
             // (settlement weight wasn't known yet) — distinct from

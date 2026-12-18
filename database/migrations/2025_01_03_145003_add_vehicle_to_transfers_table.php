@@ -13,6 +13,10 @@ class AddVehicleToTransfersTable extends Migration
      */
     public function up()
     {
+        if (Schema::hasColumn('transfers', 'vehicle_no')) {
+            return; // already added by hand
+        }
+
         Schema::table('transfers', function (Blueprint $table) {
             $table->string('vehicle_no', 7)->nullable();
         });

@@ -14,11 +14,19 @@ class AddCustomersToOffals extends Migration
     public function up()
     {
         Schema::table('offals', function (Blueprint $table) {
-            $table->unsignedBigInteger('customer_id')->nullable();
-            $table->foreign('customer_id')->references('id')->on('customers')->onDelete('set null');
-            $table->boolean('archived')->default(false);
-            $table->unsignedBigInteger('updated_by')->nullable();
-            $table->boolean('published')->default(false);
+            if (! Schema::hasColumn('offals', 'customer_id')) {
+                $table->unsignedBigInteger('customer_id')->nullable();
+                $table->foreign('customer_id')->references('id')->on('customers')->onDelete('set null');
+            }
+            if (! Schema::hasColumn('offals', 'archived')) {
+                $table->boolean('archived')->default(false);
+            }
+            if (! Schema::hasColumn('offals', 'updated_by')) {
+                $table->unsignedBigInteger('updated_by')->nullable();
+            }
+            if (! Schema::hasColumn('offals', 'published')) {
+                $table->boolean('published')->default(false);
+            }
         });
     }
 

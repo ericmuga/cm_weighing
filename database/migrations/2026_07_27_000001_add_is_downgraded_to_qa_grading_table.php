@@ -8,6 +8,10 @@ class AddIsDowngradedToQaGradingTable extends Migration
 {
     public function up()
     {
+        if (Schema::hasColumn('qa_grading', 'is_downgraded')) {
+            return; // already added by hand
+        }
+
         Schema::table('qa_grading', function (Blueprint $table) {
             $table->tinyInteger('is_downgraded')->nullable()->after('classification_code');
         });

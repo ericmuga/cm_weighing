@@ -8,6 +8,10 @@ class AddKitchenReceiverToTransfersTable extends Migration
 {
     public function up()
     {
+        if (Schema::hasColumn('transfers', 'kitchen_receiver_id')) {
+            return; // already added by hand
+        }
+
         Schema::table('transfers', function (Blueprint $table) {
             $table->foreignId('kitchen_receiver_id')
                 ->nullable()

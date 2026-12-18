@@ -13,6 +13,10 @@ class UpdateCustomersTable extends Migration
      */
     public function up()
     {
+        if (Schema::hasColumn('customers', 'customer_code')) {
+            return; // already added by hand
+        }
+
         Schema::table('customers', function (Blueprint $table) {
             $table->string('customer_code', 50)->nullable()->after('name');
         });

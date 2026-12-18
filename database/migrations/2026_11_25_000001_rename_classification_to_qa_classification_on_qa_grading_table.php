@@ -2,6 +2,7 @@
 
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 
 /**
  * qa_grading.classification holds QA's own (manual) grade, next to
@@ -32,10 +33,14 @@ class RenameClassificationToQaClassificationOnQaGradingTable extends Migration
 
     public function up()
     {
-        DB::statement("EXEC sp_rename 'qa_grading.classification', 'qa_classification', 'COLUMN'");
+        if (! Schema::hasColumn('qa_grading', 'qa_classification')) {
+            DB::statement("EXEC sp_rename 'qa_grading.classification', 'qa_classification', 'COLUMN'");
+        }
 
         $cases = collect(self::NAMES)->map(fn ($name, $id) => "WHEN {$id} THEN '{$name}'")->implode(' ');
-        DB::statement("ALTER TABLE qa_grading ADD qa_classification_name AS (CASE qa_classification {$cases} END)");
+        if (! Schema::hasColumn('qa_grading', 'qa_classification_name')) {
+            DB::statement("ALTER TABLE qa_grading ADD qa_classification_name AS (CASE qa_classification {$cases} END)");
+        }
 
         foreach (self::DESCRIPTIONS as $column => $text) {
             $this->setDescription($column, $text);

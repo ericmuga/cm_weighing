@@ -13,6 +13,10 @@ class AddItemCodeToQaGradingTable extends Migration
      */
     public function up()
     {
+        if (Schema::hasColumn('qa_grading', 'item_code')) {
+            return; // already added by hand
+        }
+
         Schema::table('qa_grading', function (Blueprint $table) {
             $table->string('item_code', 20)->nullable()->after('agg_no');
         });

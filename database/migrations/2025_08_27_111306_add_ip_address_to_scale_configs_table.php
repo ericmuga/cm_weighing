@@ -13,6 +13,10 @@ class AddIpAddressToScaleConfigsTable extends Migration
      */
     public function up()
     {
+        if (Schema::hasColumn('scale_configs', 'ip_address')) {
+            return; // already added by hand
+        }
+
         Schema::table('scale_configs', function (Blueprint $table) {
             $table->string('ip_address')->nullable()->after('section');
         });
@@ -26,7 +30,7 @@ class AddIpAddressToScaleConfigsTable extends Migration
     public function down()
     {
         Schema::table('scale_configs', function (Blueprint $table) {
-            $table->dropColumnIfExists('ip_address');
+            $table->dropColumn('ip_address');
         });
     }
 }

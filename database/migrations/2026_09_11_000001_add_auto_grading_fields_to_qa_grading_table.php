@@ -10,15 +10,25 @@ class AddAutoGradingFieldsToQaGradingTable extends Migration
     {
         Schema::table('qa_grading', function (Blueprint $table) {
             // Raw visual-attribute score (Dentition + Fat Cover + Bruising + Fat Colour + Meat Colour + Muscle conformation).
-            $table->smallInteger('verdict1')->nullable()->after('muscle_conformation');
+            if (! Schema::hasColumn('qa_grading', 'verdict1')) {
+                $table->smallInteger('verdict1')->nullable()->after('muscle_conformation');
+            }
             // Verdict 1 + weight points; used only to break ties between overlapping grade bands.
-            $table->smallInteger('verdict2')->nullable()->after('verdict1');
+            if (! Schema::hasColumn('qa_grading', 'verdict2')) {
+                $table->smallInteger('verdict2')->nullable()->after('verdict1');
+            }
             // What the scorecard alone computed, before any manual override.
-            $table->smallInteger('auto_classification')->nullable()->after('verdict2');
+            if (! Schema::hasColumn('qa_grading', 'auto_classification')) {
+                $table->smallInteger('auto_classification')->nullable()->after('verdict2');
+            }
             // True when verdict1 fell in more than one grade's band and weight had to settle it (or couldn't).
-            $table->boolean('is_indeterminate')->nullable()->default(false)->after('auto_classification');
+            if (! Schema::hasColumn('qa_grading', 'is_indeterminate')) {
+                $table->boolean('is_indeterminate')->nullable()->default(false)->after('auto_classification');
+            }
             // 'auto' = QA saved the value the scorecard suggested; 'manual' = QA changed it before saving.
-            $table->string('classification_source', 10)->nullable()->after('is_indeterminate');
+            if (! Schema::hasColumn('qa_grading', 'classification_source')) {
+                $table->string('classification_source', 10)->nullable()->after('is_indeterminate');
+            }
         });
     }
 

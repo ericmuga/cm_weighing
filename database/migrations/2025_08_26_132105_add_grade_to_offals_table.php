@@ -13,6 +13,10 @@ class AddGradeToOffalsTable extends Migration
      */
     public function up()
     {
+        if (Schema::hasColumn('offals', 'grade')) {
+            return; // already added by hand
+        }
+
         Schema::table('offals', function (Blueprint $table) {
             $table->string('grade')->nullable();
         });
@@ -26,7 +30,7 @@ class AddGradeToOffalsTable extends Migration
     public function down()
     {
         Schema::table('offals', function (Blueprint $table) {
-            $table->dropColumnIfExists('grade');
+            $table->dropColumn('grade');
         });
     }
 }
