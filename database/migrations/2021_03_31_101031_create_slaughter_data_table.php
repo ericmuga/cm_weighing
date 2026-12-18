@@ -20,12 +20,12 @@ class CreateSlaughterDataTable extends Migration
             $table->string('item_code', 20);
             $table->string('vendor_no', 20);
             $table->string('vendor_name');
-            $table->double('sideA_weight', 8, 2)->default(0.00);
-            $table->double('sideB_weight', 8, 2)->default(0.00);
-            $table->double('total_weight', 8, 2);
-            $table->double('tare_weight', 8, 2);
-            $table->double('total_net', 8, 2);
-            $table->double('settlement_weight', 8, 2);
+            $table->double('sideA_weight')->default(0.00);
+            $table->double('sideB_weight')->default(0.00);
+            $table->double('total_weight');
+            $table->double('tare_weight');
+            $table->double('total_net');
+            $table->double('settlement_weight');
             $table->string('classification_code', 20)->nullable();
             $table->string('fat_group', 20)->nullable();
             $table->string('narration', 255)->nullable();

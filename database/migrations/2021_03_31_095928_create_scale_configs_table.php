@@ -18,7 +18,7 @@ class CreateScaleConfigsTable extends Migration
             $table->string('scale', 20);
             $table->string('comport', 20);
             $table->string('baudrate', 20);
-            $table->float('tareweight', 8, 2);
+            $table->double('tareweight');
             $table->string('section', 50);
             $table->foreignId('user_id')->constrained('users');
             $table->timestamp('created_at')->useCurrent();

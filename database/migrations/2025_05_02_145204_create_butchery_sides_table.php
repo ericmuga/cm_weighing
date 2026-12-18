@@ -17,9 +17,9 @@ class CreateButcherySidesTable extends Migration
             $table->id();
             $table->string('product_code', 50);
             $table->integer('carcass_count')->nullable();
-            $table->double('scale_reading', 8, 2);
-            $table->double('tareweight', 8, 2);
-            $table->double('netweight', 8, 2);
+            $table->double('scale_reading');
+            $table->double('tareweight');
+            $table->double('netweight');
             $table->tinyInteger('is_manual')->default(0);
             $table->foreignId('user_id')->constrained('users');
             $table->timestamp('created_at')->useCurrent();

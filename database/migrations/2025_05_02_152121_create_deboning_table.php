@@ -16,9 +16,9 @@ class CreateDeboningTable extends Migration
         Schema::create('deboning', function (Blueprint $table) {
             $table->id();            
             $table->string('product_code', 50);
-            $table->double('scale_reading', 8, 2);
-            $table->double('tareweight', 8, 2);
-            $table->double('netweight', 8, 2);
+            $table->double('scale_reading');
+            $table->double('tareweight');
+            $table->double('netweight');
             $table->integer('process_code')->nullable();
             $table->integer('no_of_pieces')->nullable();
             $table->string('product_type')->nullable();
