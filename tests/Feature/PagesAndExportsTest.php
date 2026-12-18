@@ -33,7 +33,7 @@ class PagesAndExportsTest extends TestCase
         return array_combine($urls, array_map(fn ($u) => [$u], $urls));
     }
 
-    /** @dataProvider pages */
+    #[\PHPUnit\Framework\Attributes\DataProvider('pages')]
     public function testPageRenders(string $url)
     {
         $response = $this->actingAs($this->user)->get($url)->assertOk();
@@ -64,7 +64,7 @@ class PagesAndExportsTest extends TestCase
         ];
     }
 
-    /** @dataProvider exports */
+    #[\PHPUnit\Framework\Attributes\DataProvider('exports')]
     public function testExportContainsTheData(string $url, string $expected)
     {
         $range = ['from_date' => today()->toDateString(), 'to_date' => today()->toDateString()];
