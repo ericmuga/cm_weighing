@@ -48,7 +48,7 @@
                 <div class="form-group" style="padding-left: 30%;">
                     <button type="button" onclick="getScaleReading()" id="weigh" value=""
                         class="btn btn-primary btn-lg"><i class="fas fa-balance-scale"></i> Weigh</button> <br><br>
-                    <small>Reading from <input type="text" id="comport_value" value="{{ $configs[0]->comport }}"
+                    <small>Reading from <input type="text" id="comport_value" value="{{ $configs[0]->comport ?? '' }}"
                             style="border:none" disabled></small>
                 </div>
 
@@ -255,7 +255,8 @@
 
                                         @if($createdAtDate === $todayDate)
                                             <td id="itemCodeModalShow" data-id="{{ $data->id }}"
-                                                data-weight="{{ number_format($data->scale_reading, 2) }}"
+                                                data-weight="{{ round($data->scale_reading, 2) }}"
+                                                data-tareweight="{{ round($data->tareweight, 2) }}"
                                                 data-no_of_pieces="{{ $data->no_of_pieces }}"
                                                 data-code="{{ $data->product_code }}"   data-narration="{{ $data->narration }}"
                                                 data-production_process="{{ $data->process_code }}"
@@ -313,32 +314,6 @@
                             @endforeach
                         </select>
                     </div>
-                    <div class="row form-group">
-                        <div class="col-md-6">
-                            <label for="exampleInputPassword1">No. of Crates</label>
-                            <select class="form-control" name="edit_crates" id="edit_crates" required>
-                                <option>1</option>
-                                <option>2</option>
-                                <option>3</option>
-                                <option selected>4</option>
-                            </select>
-                        </div>
-                        <div class="col-md-6">
-                            <label for="exampleInputPassword1">Product Type</label>
-                            <select class="form-control" name="edit_product_type2" id="edit_product_type2"
-                                selected="selected" required>
-                                <option value="1">
-                                    Main Product
-                                </option>
-                                <option value="2">
-                                    By Product
-                                </option>
-                                <option value="3">
-                                    Intake
-                                </option>
-                            </select>
-                        </div>
-                    </div>
                     <div class="form-group row">
                         <div class="col-md-6">
                             <label for="email">Scale Weight(actual_weight)</label>
@@ -346,8 +321,13 @@
                                 id="edit_weight" placeholder="" step="0.01" autocomplete="off" required autofocus>
                         </div>
                         <div class="col-md-6">
+                            <label for="edit_tareweight">Total Tare-Weight (crates)</label>
+                            <input type="number" onClick="this.select();" class="form-control" name="edit_tareweight"
+                                id="edit_tareweight" step="0.01" min="0" autocomplete="off" required>
+                        </div>
+                        <div class="col-md-6">
                             <label>No. of Pieces</label>
-                            <input type="number" onClick="this.select();" onfocus="this.value=''" class="form-control"
+                            <input type="number" onClick="this.select();" class="form-control"
                                 id="edit_no_pieces" value="" name="edit_no_pieces" placeholder="">
                         </div>
                     </div>
@@ -357,13 +337,6 @@
                             name="edit_narration" placeholder="">
 
                     </div>
-                    <div class="row form-group">
-                        <label for="exampleInputPassword1">Production Process</label>
-                        <select selected="selected" class="form-control" name="edit_production_process"
-                            id="edit_production_process">
-                        </select>
-                    </div>
-
                     <input type="hidden" name="item_id" id="item_id" value="">
                     <input type="hidden" id="loading_val_edit" value="0">
                 </div>
@@ -467,56 +440,21 @@
             var no_of_pieces = $(this).data('no_of_pieces');
             var narration = $(this).data('narration');
             var id = $(this).data('id');
-            var process_code = $(this).data('production_process');
-            var type_id = $(this).data('type_id');
+            var tareweight = $(this).data('tareweight');
 
             $('#edit_product').val(code);
             $('#item_name').val(item);
             $('#edit_weight').val(weight);
+            $('#edit_tareweight').val(tareweight);
             $('#edit_no_pieces').val(no_of_pieces)
             $('#edit_narration').val(narration)
             $('#item_id').val(id);
-            $('#edit_production_process').val(process_code);
-            $('#edit_product_type2').val(type_id);
 
             $('#edit_product').select2('destroy').select2();
             $('#itemCodeModal').modal('show');
         });
 
 
-        $('#edit_product').change(function () {
-            $('#loading_val_edit').val(0)
-            var code = $('#edit_product').val();
-
-            var crates_no = $('#edit_crates').val();
-            var net_weight = $('#edit_weight').val();
-
-            var net = net_weight - (1.8 * crates_no);
-        });
-
-        $('#edit_weight').keyup(function () {
-            var code = $('#edit_product').val();
-
-            var crates_no = $('#edit_crates').val();
-            var net_weight = $('#edit_weight').val();
-
-            var net = net_weight - (1.8 * crates_no);
-
-            getNumberOfPiecesEdit(code.trim(), net);
-        });
-
-        $('#edit_crates').change(function () {
-            var code = $('#edit_product').val();
-
-            var crates_no = $('#edit_crates').val();
-            var net_weight = $('#edit_weight').val();
-
-            var net = net_weight - (1.8 * crates_no);
-
-            getNumberOfPiecesEdit(code.trim(), net);
-        });
-
-       
         $('#manual_weight').change(function () {
             var manual_weight = document.getElementById('manual_weight');
             var reading = document.getElementById('reading');
@@ -539,18 +477,6 @@
         var net = document.getElementById('net');
         new_net_value = parseFloat(reading) - parseFloat(tareweight);
         net.value = Math.round((new_net_value + Number.EPSILON) * 100) / 100;
-
-        //get number of pieces
-        var code = $('#product').val();
-
-        if (code != "" && net.value > 0) {
-            var product_code = code.split('-')[1];
-            getNumberOfPieces(product_code, net.value);
-
-        } else {
-
-            $('#no_of_pieces').val(0);
-        }
 
     }
 
@@ -587,7 +513,7 @@
                     'X-CSRF-TOKEN': $('meta[name="csrf-token"]')
                         .attr('content')
                 },
-                url: "{{ url('butchery/read-scale-api-service') }}",
+                url: "{{ route('read_scale') }}",
 
                 data: {
                     'comport': comport,

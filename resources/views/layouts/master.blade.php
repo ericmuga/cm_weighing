@@ -157,6 +157,9 @@
     <!-- toastr -->
     <script src="{{ asset('assets/toastr.min.js') }}"></script>
     {!! Toastr::message() !!}
+    @if (isset($errors) && $errors->any())
+        <script>toastr.error(@json(e($errors->first())), 'Not saved');</script>
+    @endif
 
     <!-- jQuery Validation -->
     <script src="{{ asset('assets/plugins/jquery-validation/jquery.validate.min.js') }}"></script>

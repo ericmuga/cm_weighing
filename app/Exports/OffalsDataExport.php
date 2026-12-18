@@ -2,19 +2,19 @@
 
 namespace App\Exports;
 
-use Illuminate\Support\Facades\Session;
+use Illuminate\Support\Collection;
 use Maatwebsite\Excel\Concerns\WithHeadings;
 use Maatwebsite\Excel\Concerns\FromCollection;
 
 class OffalsDataExport implements FromCollection, withHeadings
 {
-    /**
-    * @return \Illuminate\Support\Collection
-    */
-    public function collection()
+    public function __construct(private Collection $rows)
     {
-        $export = Session::get('session_export_data');
-        return $export;
+    }
+
+    public function collection(): Collection
+    {
+        return $this->rows;
     }
 
     public function headings(): array

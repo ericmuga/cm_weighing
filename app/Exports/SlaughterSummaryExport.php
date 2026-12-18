@@ -4,7 +4,7 @@ namespace App\Exports;
 
 use App\Models\CarcassGradingService;
 use App\Models\LambGradingService;
-use Illuminate\Support\Facades\Session;
+use Illuminate\Support\Collection;
 use Maatwebsite\Excel\Concerns\FromCollection;
 use Maatwebsite\Excel\Concerns\WithHeadings;
 
@@ -27,13 +27,13 @@ class SlaughterSummaryExport implements FromCollection, WithHeadings
         'condemned'    => CarcassGradingService::LABELS[CarcassGradingService::CONDEMNED],
     ];
 
-    /**
-     * @return \Illuminate\Support\Collection
-     */
-    public function collection()
+    public function __construct(private Collection $rows)
     {
-        $export = Session::get('session_export_data');
-        return $export;
+    }
+
+    public function collection(): Collection
+    {
+        return $this->rows;
     }
 
     public function headings(): array

@@ -2,7 +2,7 @@
 
 namespace App\Exports;
 
-use Illuminate\Support\Facades\Session;
+use Illuminate\Support\Collection;
 use Maatwebsite\Excel\Concerns\FromArray;
 use Maatwebsite\Excel\Concerns\WithHeadings;
 use Maatwebsite\Excel\Concerns\WithStrictNullComparison;
@@ -12,9 +12,8 @@ class OffalsDataExportSummary implements FromArray, WithHeadings, WithStrictNull
     private array $columns;
     private array $rows;
 
-    public function __construct()
+    public function __construct(Collection $export)
     {
-        $export = Session::get('session_export_data') ?? collect();
 
         $this->columns = $export
             ->pluck('product_name')

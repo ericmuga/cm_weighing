@@ -22,12 +22,20 @@ class CustomerController extends Controller
 
     }
 
+    private function validated(Request $request): array
+    {
+        return $request->validate([
+            'name' => 'required|string|max:255',
+            'phone_number' => 'required|string|max:20',
+            'location' => 'nullable|string|max:50',
+            'kra_pin' => 'nullable|string|max:11',
+        ]);
+    }
+
     public function createCustomer(Request $request) {
+        $data = $this->validated($request);
+
         try {
-            // Remove the _token and filter out null values
-            $data = array_filter($request->except('_token'), function ($value) {
-                return !is_null($value);
-            });
             Customer::create($data);
             Toastr::success('Customer created successfully', 'Success');
             return redirect()->back();
@@ -40,12 +48,11 @@ class CustomerController extends Controller
     }
 
     public function updateCustomer(Request $request, $id = null) {
-        try {
-            // Get the customer
-            $customer = Customer::find($request->id);
+        $data = $this->validated($request);
+        $customer = Customer::findOrFail($id);
 
-            // Update the model with new data
-            $customer->fill($request->except(['_token', 'id']));
+        try {
+            $customer->fill($data);
 
             // Get only the changed fields
             if ($customer->isDirty()) {

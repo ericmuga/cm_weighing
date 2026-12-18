@@ -4,7 +4,7 @@ namespace App\Exceptions;
 
 use Brian2694\Toastr\Facades\Toastr;
 use Illuminate\Foundation\Exceptions\Handler as ExceptionHandler;
-use Throwable;
+use Symfony\Component\HttpKernel\Exception\HttpException;
 
 class Handler extends ExceptionHandler
 {
@@ -37,16 +37,11 @@ class Handler extends ExceptionHandler
      */
     public function register()
     {
-        $this->reportable(function (Throwable $e) {
-            //
+        $this->renderable(function (HttpException $e, $request) {
+            if ($e->getStatusCode() === 419 && !$request->expectsJson()) {
+                Toastr::warning('Sorry, Seems the page has expired. Please login again', 'Warning');
+                return redirect()->route('home');
+            }
         });
-    }
-
-    public function report(Throwable $e)
-    {
-        if ($e instanceof \Illuminate\Session\TokenMismatchException) {
-            Toastr::warning('Sorry, Seems the page has expired. Please login again', 'Warning');
-            return redirect()->route('home');
-        }
     }
 }

@@ -973,27 +973,6 @@
         getClassificationCodeEdit(settlement_weight);
     }
 
-    function getNextReceipt(receipt) {
-        $.ajax({
-            type: "GET",
-            headers: {
-                'X-CSRF-TOKEN': $('meta[name="csrf-token"]').attr('content')
-            },
-            url: "{{ url('slaughter/next-receipt-ajax') }}",
-            data: {
-                'receipt': receipt,
-
-            },
-            dataType: 'JSON',
-            success: function (res) {
-                if (res) {
-                    $('#receipt_no').val(res);
-                }
-
-            }
-        });
-    }
-
     function transformToLivestockCode(item_code) {
         if (item_code == 'BG1021') {
             return 'BG1006';

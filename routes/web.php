@@ -13,7 +13,7 @@ use Rap2hpoutre\LaravelLogViewer\LogViewerController;
 
 /* -------------------------------- Start Logs ------------------------------------------------ */
 
-Route::get('logs', [LogViewerController::class, 'index']);
+Route::get('logs', [LogViewerController::class, 'index'])->middleware('auth');
 
 /* -------------------------------- End Logs  ------------------------------------------------ */
 
@@ -36,16 +36,14 @@ Route::prefix('slaughter')->group(function () {
     Route::post('/offals/update', [SlaughterController::class, 'updateOffals'])->name('offals_update');
     Route::post('/offals/archive', [SlaughterController::class, 'archiveOffals'])->name('offals_archive');
     Route::post('/offals/publish', [SlaughterController::class, 'publishOffals'])->name('offals_publish');
-    Route::get('/table', [SlaughterController::class, 'weightsTabulate'])->name('weights.tabulate');
     Route::post('/edit', [SlaughterController::class, 'edit'])->name('slaughter_edit');
     Route::get('/weigh-data-ajax', [SlaughterController::class, 'loadWeighDataAjax']);
-    Route::get('/next-receipt-ajax', [SlaughterController::class, 'nextReceiptAjax']);
     Route::post('/weigh-save', [SlaughterController::class, 'saveWeighData'])->name('save_weigh');
-    Route::get('/receipts/{filter?}', [SlaughterController::class, 'receipts'])->name('receipts');
+    Route::get('/receipts/{filter?}', [SlaughterController::class, 'receipts'])->where('filter', 'today')->name('receipts');
     Route::post('/receipts/import', [SlaughterController::class, 'importReceipts'])->name('receipts_import');
-    Route::get('/report/{filter?}', [SlaughterController::class, 'slaughterReport'])->name('slaughter_report');
+    Route::get('/report/{filter?}', [SlaughterController::class, 'slaughterReport'])->where('filter', 'today')->name('slaughter_report');
     Route::get('/farmers-view', [SlaughterController::class, 'viewFarmersReport'])->name('farmers_view');
-    Route::get('/offals-report/{filter?}', [SlaughterController::class, 'offalsReport'])->name('offals_report');
+    Route::get('/offals-report/{filter?}', [SlaughterController::class, 'offalsReport'])->where('filter', 'today')->name('offals_report');
     Route::post('/report/summary', [SlaughterController::class, 'slaughterSummaryReport'])->name('slaughter_summary_report');
     Route::post('/offals-report/export', [SlaughterController::class, 'offalsReportExport'])->name('offals_report_export');
     Route::post('/offals-report/export-summary', [SlaughterController::class, 'offalsReportExportSummary'])->name('offals_report_export_summary');

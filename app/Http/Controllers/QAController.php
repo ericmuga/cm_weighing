@@ -14,7 +14,6 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
-use Illuminate\Support\Facades\Session;
 use Maatwebsite\Excel\Facades\Excel;
 
 class QAController extends Controller
@@ -236,10 +235,15 @@ class QAController extends Controller
                 ->whereIn(DB::raw("CONCAT(a.receipt_no, '_', a.agg_no)"), $combined_pairs)
                 ->join('qa_grading as b', function ($join) {
                     $join->on('b.receipt_no', '=', 'a.receipt_no')
-                        ->on('b.agg_no', '=', 'a.agg_no');
+                        ->on('b.agg_no', '=', 'a.agg_no')
+                        ->on('b.slaughter_date', '=', DB::raw('CAST(a.created_at AS DATE)'));
                 })
-                ->leftJoin('receipts', 'a.receipt_no', '=', 'receipts.receipt_no')
-                ->select('a.settlement_weight', 'a.receipt_no', 'a.agg_no', 'a.item_code', 'a.classification_code as weigh_classification_code', 'b.qa_classification', 'receipts.description as receipt_description')
+                // Receipt numbers are reused on later days, so always match the day too
+                ->leftJoin('receipts', function ($join) {
+                    $join->on('a.receipt_no', '=', 'receipts.receipt_no')
+                        ->on('receipts.slaughter_date', '=', 'b.slaughter_date');
+                })
+                ->select('b.id as grading_id', 'a.settlement_weight', 'a.receipt_no', 'a.agg_no', 'a.item_code', 'a.classification_code as weigh_classification_code', 'b.qa_classification', 'receipts.description as receipt_description')
                 ->get();
 
             foreach ($slaughter_data as $d) {
@@ -247,13 +251,9 @@ class QAController extends Controller
 
                 $class_type = $this->getClassificationCode($classification, $d->settlement_weight, $d->item_code);
 
-                $this->updateClassificationCode($d->receipt_no, $d->agg_no, $class_type, $d->weigh_classification_code);
+                $this->updateClassificationCode((int) $d->grading_id, $d->qa_classification, $class_type, $d->weigh_classification_code);
             }
 
-
-            if ($slaughter_data->isEmpty()) {
-                // Handle case where no slaughter data found
-            }
 
         return 1;
     }
@@ -504,11 +504,12 @@ class QAController extends Controller
      * until BOTH the QA classification and the weigh-in classification_code
      * exist; that's deliberate, not a bug: there's nothing to compare yet.
      */
-    public function syncIsDowngraded(string $receipt_no, int $agg_no): ?int
+    public function syncIsDowngraded(string $receipt_no, int $agg_no, ?string $day = null): ?int
     {
         $grading = DB::table('qa_grading')
             ->where('receipt_no', $receipt_no)
             ->where('agg_no', $agg_no)
+            ->when($day, fn ($q) => $q->whereDate('slaughter_date', $day))
             ->orderByDesc('slaughter_date')
             ->first(['id', 'qa_classification', 'slaughter_date']);
 
@@ -544,11 +545,12 @@ class QAController extends Controller
      * settlement_weight is written. Silent no-op if QA hasn't graded this
      * carcass yet, or it isn't beef.
      */
-    public function recomputeAutoGrading(string $receipt_no, int $agg_no): void
+    public function recomputeAutoGrading(string $receipt_no, int $agg_no, ?string $day = null): void
     {
         $grading = DB::table('qa_grading')
             ->where('receipt_no', $receipt_no)
             ->where('agg_no', $agg_no)
+            ->when($day, fn ($q) => $q->whereDate('slaughter_date', $day))
             ->orderByDesc('slaughter_date')
             ->first();
 
@@ -598,35 +600,18 @@ class QAController extends Controller
         ]);
     }
 
-    // Matched on receipt_no + agg_no only — not item_code, which is computed
-    // independently on each side and can legitimately differ if the carcass
-    // was reclassified at weigh-in (see the loosened joins above).
-    private function updateClassificationCode(string $receipt_no, int $agg_no, string $class_type, ?string $weighClassificationCode)
+    private function updateClassificationCode(int $gradingId, $qaClassification, string $classType, ?string $weighClassificationCode): void
     {
-        try {
-            DB::table('qa_grading')
-                ->where('receipt_no', $receipt_no)
-                ->where('agg_no', $agg_no)
-                ->update(['classification_code' => $class_type]);
+        $changes = ['classification_code' => $classType];
 
-            // Compute is_downgraded if QA classification is already set
-            $row = DB::table('qa_grading')
-                ->where('receipt_no', $receipt_no)
-                ->where('agg_no', $agg_no)
-                ->value('qa_classification');
-
-            if ($row) {
-                $isDowngraded = $this->computeIsDowngraded((int) $row, $weighClassificationCode);
-                if ($isDowngraded !== null) {
-                    DB::table('qa_grading')
-                        ->where('receipt_no', $receipt_no)
-                        ->where('agg_no', $agg_no)
-                        ->update(['is_downgraded' => $isDowngraded]);
-                }
+        if ($qaClassification) {
+            $isDowngraded = $this->computeIsDowngraded((int) $qaClassification, $weighClassificationCode);
+            if ($isDowngraded !== null) {
+                $changes['is_downgraded'] = $isDowngraded;
             }
-        } catch (\Exception $e) {
-            Log::error($e->getMessage());
         }
+
+        DB::table('qa_grading')->where('id', $gradingId)->update($changes);
     }
 
     public function updateGradingV2(Request $request, Helpers $helpers)
@@ -642,15 +627,17 @@ class QAController extends Controller
             $classificationCode = null;
             $receiptNo = null;
             $aggNo = null;
+            $day = null;
 
             $scorecard = null;
             $itemCode = null;
 
-            DB::transaction(function () use ($request, $helpers, &$autoGrading, &$classificationCode, &$receiptNo, &$aggNo, &$scorecard, &$itemCode) {
+            DB::transaction(function () use ($request, $helpers, &$autoGrading, &$classificationCode, &$receiptNo, &$aggNo, &$day, &$scorecard, &$itemCode) {
                 $existing = DB::table('qa_grading')->where('id', $request->item_id)->first();
                 $itemCode = $existing->item_code ?? null;
                 $receiptNo = $existing->receipt_no ?? null;
                 $aggNo = $existing->agg_no ?? null;
+                $day = $existing ? \Carbon\Carbon::parse($existing->slaughter_date)->toDateString() : null;
 
                 $settlementWeight = null;
                 if ($existing) {
@@ -720,7 +707,7 @@ class QAController extends Controller
 
             // Recompute is_downgraded now that QA's classification is saved —
             // stays silent (null) if the weigh-in isn't recorded yet.
-            $isDowngraded = $receiptNo !== null ? $this->syncIsDowngraded($receiptNo, (int) $aggNo) : null;
+            $isDowngraded = $receiptNo !== null ? $this->syncIsDowngraded($receiptNo, (int) $aggNo, $day) : null;
 
             if ($request->ajax()) {
                 return response()->json([
@@ -756,8 +743,7 @@ class QAController extends Controller
 
     public function qaGradingReportExport(Request $request)
     {
-        $from = $request->from_date;
-        $to   = $request->to_date;
+        [$from, $to] = $this->reportDates($request);
         $vendorNos = $this->parseVendorNos($request->vendor_no);
 
         $dentitionMap  = [1 => 'Full mouth', 2 => '3 pairs', 3 => '2 pairs', 4 => '1 pair', 5 => 'Milk Teeth'];
@@ -816,9 +802,7 @@ class QAController extends Controller
                 $row->narration                         ?? '',
             ]);
 
-        Session::put('qa_grading_export_data', $rows);
-
-        return Excel::download(new QAGradingReportExport, "QA-Grading-Report-{$from}-to-{$to}.xlsx");
+        return Excel::download(new QAGradingReportExport($rows), "QA-Grading-Report-{$from}-to-{$to}.xlsx");
     }
 
     /**
@@ -843,8 +827,7 @@ class QAController extends Controller
 
     public function slaughterGradingReportExport(Request $request)
     {
-        $from = $request->from_date;
-        $to   = $request->to_date;
+        [$from, $to] = $this->reportDates($request);
         $vendorNos = $this->parseVendorNos($request->vendor_no);
 
         // Pre-aggregate CDW per (receipt_no, item_code) to prevent row multiplication
@@ -907,8 +890,6 @@ class QAController extends Controller
                 $row->downgraded_count,
             ]);
 
-        Session::put('slaughter_grading_export_data', $rows);
-
-        return Excel::download(new SlaughterGradingReportExport, "Slaughter-Grading-Summary-{$from}-to-{$to}.xlsx");
+        return Excel::download(new SlaughterGradingReportExport($rows), "Slaughter-Grading-Summary-{$from}-to-{$to}.xlsx");
     }
 }

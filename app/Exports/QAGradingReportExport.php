@@ -2,15 +2,19 @@
 
 namespace App\Exports;
 
-use Illuminate\Support\Facades\Session;
+use Illuminate\Support\Collection;
 use Maatwebsite\Excel\Concerns\FromCollection;
 use Maatwebsite\Excel\Concerns\WithHeadings;
 
 class QAGradingReportExport implements FromCollection, WithHeadings
 {
-    public function collection()
+    public function __construct(private Collection $rows)
     {
-        return collect(Session::get('qa_grading_export_data'));
+    }
+
+    public function collection(): Collection
+    {
+        return $this->rows;
     }
 
     public function headings(): array

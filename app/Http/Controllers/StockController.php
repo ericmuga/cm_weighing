@@ -176,7 +176,7 @@ class StockController extends Controller
             'from_location_code' => 'required|string|max:10',
             'to_location_code' => 'required|string|max:10|different:from_location_code',
             'narration' => 'nullable|string|max:255',
-            'vehicle_no' => 'nullable|string|max:50',
+            'vehicle_no' => 'nullable|string|max:20',
             'kitchen_receiver_id' => 'required_if:to_location_code,B4400|nullable|integer|exists:kitchen_receivers,id',
         ]);
 
@@ -291,14 +291,26 @@ class StockController extends Controller
     }
 
     public function transferUpdate(Request $request, Helpers $helpers) {
+        $request->validate([
+            'transfer_id' => 'required|integer',
+            'received_weight' => 'required|numeric|gt:0',
+            'received_pieces' => 'nullable|integer|min:0',
+        ]);
+
         try {
-            Transfer::where('id', $request->transfer_id)
+            $received = Transfer::where('id', $request->transfer_id)
+                ->whereNull('received_date')
                 ->update([
                     'received_weight' => $request->received_weight,
                     'received_pieces' => $request->received_pieces,
                     'received_date' => now(),
                     'received_by' => Auth::id(),
                 ]);
+
+            if (!$received) {
+                return response()->json(['success' => false, 'message' => 'This transfer has already been received. Refresh the page.']);
+            }
+
             return response()->json(['success' => true, 'message' => 'Transfer received successfully']);
 
         } catch (\Exception $e) {
@@ -311,8 +323,9 @@ class StockController extends Controller
     {
         $title = 'Stock Take';
 
-        $products = Cache::remember('prod_items', now()->addMinutes(120), function () {
-            return Item::where('category', 'cm-prod')->get();
+        // Not 'prod_items': that key holds every item, for the transfers page
+        $products = Cache::remember('stock_take_items', now()->addMinutes(120), function () {
+            return Item::where('category', 'cm-prod')->get(['id', 'code', 'description', 'unit_of_measure']);
         });
 
 
@@ -326,6 +339,15 @@ class StockController extends Controller
     }
 
     public function stockUpdate(Request $request) {
+        $request->validate([
+            'item_code' => 'required|exists:items,code',
+            'unit_of_measure' => 'required|string',
+            'weight' => 'required|numeric|min:0',
+            'pieces' => 'nullable|numeric|min:0',
+            'location_code' => 'required|string',
+            'stock_date' => 'required|date|before_or_equal:today',
+        ]);
+
         try {
             Stock::create([
                 'item_code'=> $request->item_code,
@@ -449,7 +471,7 @@ class StockController extends Controller
 
         if ($request->to_location) {
             $q->where('transfers.to_location_code', $request->to_location);
-            $title .= ' to location ' . $request->from_location;
+            $title .= ' to location ' . $request->to_location;
         }
 
         if ($request->from_date) {
@@ -479,7 +501,7 @@ class StockController extends Controller
 
         if ($request->user_id) {
             $q->where('transfers.user_id', $request->user_id);
-            $username = DB::table('users')->where('id', $request->user_id)->first()->username;
+            $username = DB::table('users')->where('id', $request->user_id)->value('username');
             $title .= ' issued by ' . $username;
         }
 
@@ -489,9 +511,7 @@ class StockController extends Controller
 
         $data = $q->get();
 
-        $exports = Session::put('session_export_data', $data);
-
-        return Excel::download(new IDTLinesExport,  $title . '.xlsx');
+        return Excel::download(new IDTLinesExport($data), $title . '.xlsx');
     }
 
     public function idtSummaryReport(Request $request, Helpers $helpers, $filter = null)
@@ -586,7 +606,7 @@ class StockController extends Controller
 
         if ($request->to_location) {
             $q->where('transfers.to_location_code', $request->to_location);
-            $title .= ' to location ' . $request->from_location;
+            $title .= ' to location ' . $request->to_location;
         }
 
         if ($request->from_date) {
@@ -616,7 +636,7 @@ class StockController extends Controller
 
         if ($request->user_id) {
             $q->where('transfers.user_id', $request->user_id);
-            $username = DB::table('users')->where('id', $request->user_id)->first()->username;
+            $username = DB::table('users')->where('id', $request->user_id)->value('username');
             $title .= ' issued by ' . $username;
         }
 
@@ -626,8 +646,6 @@ class StockController extends Controller
 
         $data = $q->get();
 
-        $exports = Session::put('session_export_data', $data);
-
-        return Excel::download(new IDTSummaryExport, $title . '.xlsx');
+        return Excel::download(new IDTSummaryExport($data), $title . '.xlsx');
     }
 }

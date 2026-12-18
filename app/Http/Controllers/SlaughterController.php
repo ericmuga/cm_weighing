@@ -12,7 +12,6 @@ use App\Models\Item;
 use App\Models\Offal;
 use Brian2694\Toastr\Facades\Toastr;
 use Carbon\Carbon;
-use Dflydev\DotAccessData\Data;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Auth;
@@ -21,6 +20,7 @@ use Illuminate\Support\Facades\Log;
 use Maatwebsite\Excel\Facades\Excel;
 use Illuminate\Support\Facades\Session;
 use Illuminate\Support\Facades\Validator;
+use Illuminate\Support\Str;
 
 class SlaughterController extends Controller
 {
@@ -33,7 +33,7 @@ class SlaughterController extends Controller
     {
         $title = "dashboard";
 
-        $lined_up = Cache::remember('lined_up', now()->addMinutes(120), function () {
+        $lined_up = Cache::remember('lined_up_' . today()->toDateString(), now()->addMinutes(120), function () {
             return DB::table('receipts')
                 ->whereDate('slaughter_date', today())
                 ->sum('receipts.received_qty');
@@ -64,7 +64,7 @@ class SlaughterController extends Controller
                 ->get()->toArray();
         });
 
-        $receipts = Cache::remember('weigh_receipts', now()->addMinutes(120), function () {
+        $receipts = Cache::remember('weigh_receipts_' . today()->toDateString(), now()->addMinutes(120), function () {
             return DB::table('receipts')
                 ->whereDate('slaughter_date', today())
                 ->select('receipt_no', 'vendor_name')
@@ -136,11 +136,18 @@ class SlaughterController extends Controller
     }
 
     public function saveOffalsWeights(Request $request, Helpers $helpers) {
+        $request->validate([
+            'weigh_customer_id' => 'required|exists:customers,id',
+            'weigh_product_code' => 'required|string|max:20',
+            'reading' => 'required|numeric|gt:0',
+            'net_weight' => 'required|numeric|gt:0',
+            'grade' => 'nullable|required_if:weigh_product_code,BG1054|in:0,edge,reject',
+        ]);
+
         $manual_weight = 0;
         if ($request->manual_weight == 'on') {
             $manual_weight = 1;
         }
-        // dd($request->all());
         try {
             Offal::create([
                 'customer_id' => $request->weigh_customer_id,
@@ -204,120 +211,93 @@ class SlaughterController extends Controller
                 return response()->json(['success' => false, 'message' => 'No entries to publish']);
             }
 
-            $weights = [];
-            $customerData = null;
+            // Only the ids are taken from the browser. Weights, products and
+            // grades come from the saved records, since this creates invoices.
+            $ids = array_filter(array_column($request->entries, 'id'), 'is_numeric');
+            $records = DB::table('offals')
+                ->leftJoin('customers', 'offals.customer_id', '=', 'customers.id')
+                ->whereIn('offals.id', $ids)
+                ->where('offals.published', 0)
+                ->where('offals.archived', 0)
+                ->orderBy('offals.id')
+                ->select('offals.*', 'customers.customer_code', 'customers.name AS customer_name')
+                ->get();
 
-            foreach ($request->entries as $entry) {
-                $offalRecord = DB::table('offals')
-                    ->where('offals.id', $entry['id'] ?? null)
-                    ->where('offals.published', 0)
-                    ->where('offals.archived', 0)
-                    ->leftJoin('customers', 'offals.customer_id', '=', 'customers.id')
-                    ->select('offals.*', 'customers.customer_code', 'customers.name AS customer_name')
-                    ->first();
-
-                if (!$offalRecord) {
-                    continue;
-                }
-
-                if (!$customerData) {
-                    $customerData = [
-                        'customer_name' => $offalRecord->customer_name,
-                        'customer_code' => $offalRecord->customer_code,
-                    ];
-                }
-
-                // Map BG1054 by grade to correct bc_code and price
-                $mapped = $this->mapPriceAndBcCode($entry['product_code'] ?? null, $entry['grade'] ?? null);
-
-                // Fallback for other products: fetch price/bc_code from offal_prices
-                if (!$mapped['bc_code'] || !$mapped['unit_price']) {
-                    $priceRow = DB::table('offal_prices')
-                        ->where('product_code', $entry['product_code'] ?? '')
-                        ->first();
-                    $mapped['bc_code']    = $mapped['bc_code']    ?: ($priceRow->bc_code ?? null);
-                    $mapped['unit_price'] = $mapped['unit_price'] ?: ($priceRow->unit_price ?? 0);
-                }
-
-                // If bc_code is still missing, exit and notify the user
-                if (!$mapped['bc_code']) {
-                    Log::warning('Missing bc_code for product_code: ' . ($entry['product_code'] ?? 'UNKNOWN'));
-                    return response()->json([
-                        'success' => false,
-                        'message' => 'Cannot publish offals: product_code ' . ($entry['product_code'] ?? 'UNKNOWN') . ' does not have a bc_code configured'
-                    ]);
-                }
-
-                // Apply invoice weight exceptions (no 0.975 for specific product codes)
-                $invoiceExceptions = ['BG1051','BG1060','BG1054','BG1254'];
-                $net = (float) ($entry['net_weight'] ?? 0);
-                $productCode = $entry['product_code'] ?? '';
-                $invWeight  = round(in_array($productCode, $invoiceExceptions) ? $net : $net * 0.975, 1);
-                $unitPrice  = (float) $mapped['unit_price'];
-                $lineAmount = round($invWeight * $unitPrice, 2);
-
-                $weights[] = [
-                    'entry_id'      => $entry['id'] ?? null,
-                    'product_code'  => $entry['product_code'] ?? null,
-                    'product_name'  => $entry['product_name'] ?? null,
-                    'bc_code'       => $mapped['bc_code'],
-                    'invoice_weight'=> $invWeight,
-                    'unit_price'    => $unitPrice,
-                    'line_amount'   => $lineAmount,
-                    'grade'         => $entry['grade'] ?? null,
-                    'created_at'    => $offalRecord->created_at,
-                ];
-            }
-
-            if (count($weights) === 0) {
+            if ($records->isEmpty()) {
                 return response()->json(['success' => false, 'message' => 'No eligible offals to publish']);
             }
 
-            // Group by created_at date (Y-m-d) to avoid batching across days
-            $groups = [];
-            foreach ($weights as $w) {
-                $dateKey = Carbon::parse($w['created_at'])->format('Y-m-d');
-                if (!isset($groups[$dateKey])) {
-                    $groups[$dateKey] = [];
-                }
-                $groups[$dateKey][] = $w;
+            if ($records->pluck('customer_id')->unique()->count() > 1) {
+                return response()->json(['success' => false, 'message' => 'Publish one customer at a time: these entries belong to different customers']);
             }
 
-            $publishedIds = [];
-            $totalCount   = 0;
-            foreach ($groups as $dateKey => $groupWeights) {
-                $extdocDate = Carbon::parse($dateKey)->format('Ymd');
-                $data = [
-                    'extdocno'      => 'IV-' . ($customerData['customer_code'] ?? 'NA') . '-' . $extdocDate,
-                    'customer_name' => $customerData['customer_name'] ?? null,
-                    'customer_code' => $customerData['customer_code'] ?? null,
-                    'weights'       => $groupWeights,
-                ];
+            $prices = DB::table('offal_prices')->whereIn('product_code', $records->pluck('product_code'))->get()->keyBy('product_code');
+            // Products invoiced at full net weight (no 2.5% deduction)
+            $invoiceExceptions = ['BG1051', 'BG1060', 'BG1054', 'BG1254'];
+            $weights = [];
 
-                // info('Publishing offals data for ' . $dateKey . ': ' . json_encode($data));
-                // Write this date group to BC database
-                $this->writeToDb($data);
+            foreach ($records as $record) {
+                // BG1054 is priced by grade; other products from offal_prices
+                $mapped = $this->mapPriceAndBcCode($record->product_code, $record->grade);
+                $price = $prices[$record->product_code] ?? null;
+                $bcCode = $mapped['bc_code'] ?: ($price->bc_code ?? null);
+                $unitPrice = (float) ($mapped['unit_price'] ?: ($price->unit_price ?? 0));
 
-                $publishedIds = array_merge($publishedIds, array_column($groupWeights, 'entry_id'));
-                $totalCount  += count($groupWeights);
-            }
-
-            // Mark only published entries as published
-            if (!empty($publishedIds)) {
-                DB::table('offals')
-                    ->whereIn('id', $publishedIds)
-                    ->update([
-                        'published' => 1,
-                        'updated_by' => Auth::id(),
-                        'updated_at' => now(),
+                if (!$bcCode) {
+                    Log::warning('Missing bc_code for product_code: ' . $record->product_code);
+                    return response()->json([
+                        'success' => false,
+                        'message' => 'Cannot publish offals: product_code ' . $record->product_code . ' does not have a bc_code configured',
                     ]);
+                }
+
+                $net = (float) $record->net_weight;
+                $invWeight = round(in_array($record->product_code, $invoiceExceptions, true) ? $net : $net * 0.975, 1);
+
+                $weights[] = [
+                    'entry_id'       => $record->id,
+                    'product_code'   => $record->product_code,
+                    'bc_code'        => $bcCode,
+                    'invoice_weight' => $invWeight,
+                    'unit_price'     => $unitPrice,
+                    'line_amount'    => round($invWeight * $unitPrice, 2),
+                    'grade'          => $record->grade,
+                    'created_at'     => $record->created_at,
+                ];
+            }
+
+            $customer = $records->first();
+            // One invoice per day, so days are never batched together
+            $groups = collect($weights)->groupBy(fn ($w) => Carbon::parse($w['created_at'])->format('Y-m-d'));
+
+            foreach ($groups as $dateKey => $groupWeights) {
+                // Mark first, then write to BC inside the same transaction: if BC
+                // fails the mark is undone, and a second click finds nothing to
+                // claim, so an entry can't be invoiced twice.
+                DB::transaction(function () use ($dateKey, $groupWeights, $customer) {
+                    $claimed = DB::table('offals')
+                        ->whereIn('id', $groupWeights->pluck('entry_id'))
+                        ->where('published', 0)
+                        ->update(['published' => 1, 'updated_by' => Auth::id(), 'updated_at' => now()]);
+
+                    if ($claimed !== $groupWeights->count()) {
+                        throw new \RuntimeException("Some entries for {$dateKey} were just published by someone else. Refresh and try again.");
+                    }
+
+                    $this->writeToDb([
+                        'extdocno'      => 'IV-' . ($customer->customer_code ?? 'NA') . '-' . Carbon::parse($dateKey)->format('Ymd'),
+                        'customer_name' => $customer->customer_name,
+                        'customer_code' => $customer->customer_code,
+                        'weights'       => $groupWeights->all(),
+                    ]);
+                });
             }
 
             return response()->json([
                 'success' => true,
                 'message' => 'Offals published successfully',
-                'count'   => $totalCount,
-                'dates'   => array_keys($groups),
+                'count'   => count($weights),
+                'dates'   => $groups->keys(),
             ]);
         } catch (\Exception $e) {
             Log::error($e->getMessage());
@@ -345,7 +325,7 @@ class SlaughterController extends Controller
         }
     }
 
-    private function writeToDb($data) {
+    protected function writeToDb($data) {
         // Group weights by bc_code to avoid repeated lines per customer
         $grouped = [];
         foreach ($data['weights'] as $w) {
@@ -404,23 +384,12 @@ class SlaughterController extends Controller
 
     public function loadWeighDataAjax(Request $request)
     {
-        $total_weighed_per_vendor = DB::table('slaughter_data')
+        $weighed = DB::table('slaughter_data')
             ->whereDate('created_at', today())
             ->where('deleted', '!=', 1)
             ->where('receipt_no', $request->receipt)
-            ->count();
-
-        $agg_count = DB::table('slaughter_data')
-            ->whereDate('created_at', today())
-            ->where('deleted', '!=', 1)
-            ->where('receipt_no', $request->receipt)
-            ->count();
-
-        $weighed_net = DB::table('slaughter_data')
-            ->whereDate('created_at', today())
-            ->where('deleted', '!=', 1)
-            ->where('receipt_no', $request->receipt)
-            ->sum('total_net');
+            ->selectRaw('COUNT(*) as carcasses, COALESCE(SUM(total_net), 0) as net')
+            ->first();
 
         $vendor_data = DB::table('receipts')
             ->whereDate('slaughter_date', today())
@@ -429,23 +398,14 @@ class SlaughterController extends Controller
             ->groupBy('vendor_no', 'vendor_name', 'item_code', 'description')
             ->get()->toArray();
 
-        $dataArray = array('agg_count' => $agg_count, 'total_weighed' => $total_weighed_per_vendor, 'weighed_net' => $weighed_net, 'vendor' => $vendor_data);
+        $dataArray = [
+            'agg_count' => (int) $weighed->carcasses,
+            'total_weighed' => (int) $weighed->carcasses,
+            'weighed_net' => $weighed->net,
+            'vendor' => $vendor_data,
+        ];
 
         return response()->json($dataArray);
-    }
-
-    public function nextReceiptAjax(Request $request)
-    {
-        $receipts_arr = DB::table('receipts')
-            ->whereDate('created_at', '>=', today())
-            ->select('receipt_no')
-            ->get()->toArray();
-
-        $request_receipt_index = array_search($request->receipt_no, array_column($receipts_arr, 'receipt_no'));
-
-        $selected_receipt = $receipts_arr[$request_receipt_index + 1]->receipt_no;
-
-        return response()->json($selected_receipt);
     }
 
     public function saveWeighData(Request $request, Helpers $helpers)
@@ -527,6 +487,11 @@ class SlaughterController extends Controller
             $itemId = $request->item_id;
             $currentData = DB::table('slaughter_data')->where('id', $itemId)->first();
 
+            if (!$currentData) {
+                Toastr::error('That record no longer exists.', 'Error!');
+                return back();
+            }
+
             // update
             DB::transaction(function () use ($request, $helpers, $itemId, $currentData) {
                 DB::table('slaughter_data')
@@ -552,18 +517,19 @@ class SlaughterController extends Controller
             // auto-grade suggestion first, then re-resolve is_downgraded
             // against whatever QA grade already exists, only once that
             // recompute has finished writing. Silent no-op if QA hasn't
-            // graded yet.
-            if ($currentData) {
-                app(\App\Http\Controllers\QAController::class)->recomputeAutoGrading($currentData->receipt_no, (int) $currentData->agg_no);
-                app(\App\Http\Controllers\QAController::class)->syncIsDowngraded($currentData->receipt_no, (int) $currentData->agg_no);
-            }
+            // graded yet. The date matters: receipt numbers are reused, and an
+            // older carcass may be the one being corrected.
+            $qa = app(\App\Http\Controllers\QAController::class);
+            $day = Carbon::parse($currentData->created_at)->toDateString();
+            $qa->recomputeAutoGrading($currentData->receipt_no, (int) $currentData->agg_no, $day);
+            $qa->syncIsDowngraded($currentData->receipt_no, (int) $currentData->agg_no, $day);
 
             Toastr::success("record {$request->edit_item_name} updated successfully", 'Success');
             return redirect()->back();
         } catch (\Exception $e) {
             Toastr::error($e->getMessage(), 'Error!');
             return back()
-                ->withErrors($e)
+                ->withErrors($e->getMessage())
                 ->withInput();
         }
     }
@@ -606,66 +572,70 @@ class SlaughterController extends Controller
 
         $database_date = Carbon::parse($request->slaughter_date);
 
-        $helpers->forgetCache('lined_up');
-        $helpers->forgetCache('weigh_receipts');
-        $helpers->forgetCache('imported_receipts');
-
         try {
-            DB::transaction(function () use ($request, $helpers, $database_date) {
+            $imported = 0;
+            $skipped = [];
+
+            DB::transaction(function () use ($request, $database_date, &$imported, &$skipped) {
                 DB::table('receipts')->where('slaughter_date', $database_date)->delete();
 
-                $fileD = fopen($request->file, "r");
-                $rowData = [];
-                while (!feof($fileD)) {
-                    $rowData[] = fgetcsv($fileD);
-                }
-
-                foreach ($rowData as $key => $row) {
-                    if (empty($row) || count($row) < 8) {
-                        Log::warning('Skipping invalid row: ', $row);
-                        continue;
+                $file = fopen($request->file, 'r');
+                for ($line = 1; ($row = fgetcsv($file, 0, ',', '"', '\\')) !== false; $line++) {
+                    if ($row === [null]) {
+                        continue; // blank line
                     }
 
                     try {
-                        // Sanitize the vendor_name to remove invalid characters
-                        $row[3] = iconv('UTF-8', 'ASCII//TRANSLIT//IGNORE', $row[3]);
-
-                        // Parse the receipt_date with the correct format (mm/dd/yy)
-                        try {
-                            // Sanitize the date string
-                            $cleanDate = str_replace('\\', '', trim($row[4]));
-                            $receiptDate = Carbon::createFromFormat('m/d/y', $cleanDate)->format('d/m/Y');
-
-                            // info('Parsed db date: ' . $receiptDate);
-                        } catch (\Exception $e) {
-                            Log::error('Invalid date format for row: ' . json_encode($row) . ' - ' . $e->getMessage());
-                            continue; // Skip this row
+                        if (count($row) < 8) {
+                            throw new \InvalidArgumentException('expected 8 columns, found ' . count($row));
+                        }
+                        // Checked here: SQL Server would cancel the whole import over it
+                        if (!ctype_digit(trim($row[7]))) {
+                            throw new \InvalidArgumentException("quantity '{$row[7]}' is not a whole number");
                         }
 
                         DB::table('receipts')->insert([
                             'receipt_no' => $row[0],
                             'vendor_no' => $row[2],
-                            'vendor_name' => $row[3], // Sanitized name
-                            'receipt_date' => $receiptDate,
+                            // Remove characters the column can't hold
+                            'vendor_name' => Str::limit(iconv('UTF-8', 'ASCII//TRANSLIT//IGNORE', $row[3]), 50, ''),
+                            'receipt_date' => Carbon::createFromFormat('m/d/y', str_replace('\\', '', trim($row[4])))->format('d/m/Y'),
                             'item_code' => $row[5],
                             'description' => $row[6],
-                            'received_qty' => $row[7],
+                            'received_qty' => (int) $row[7],
                             'user_id' => Auth::id(),
                             'slaughter_date' => $database_date,
                         ]);
+                        $imported++;
                     } catch (\Exception $e) {
-                        Log::error('Error inserting row: ' . json_encode($row) . ' - ' . $e->getMessage());
+                        $skipped[] = "line {$line}";
+                        Log::error("Receipt import, line {$line}: " . $e->getMessage());
                     }
+                }
+                fclose($file);
+
+                // Undo the delete above rather than leave the day empty
+                if ($imported === 0) {
+                    throw new \RuntimeException('no usable lines in the file');
                 }
             });
 
+            // After the save, so a page load in between can't cache the old receipts.
+            $day = $database_date->toDateString();
+            foreach (['lined_up_' . $day, 'weigh_receipts_' . $day, 'imported_receipts'] as $key) {
+                $helpers->forgetCache($key);
+            }
+
             event(new ReceiptsUploadCompleted($database_date));
 
-            Toastr::success('Receipts uploaded successfully', 'Success');
+            Toastr::success("{$imported} receipt line(s) uploaded successfully", 'Success');
+            if ($skipped) {
+                Toastr::warning(count($skipped) . ' line(s) were NOT imported: ' . e(implode(', ', array_slice($skipped, 0, 10))), 'Check the file');
+            }
             return redirect()->back();
         } catch (\Exception $e) {
             Log::error('Error in importReceipts: ' . $e->getMessage());
-            Toastr::error('Error occurred. Wrong data format! Records not saved!');
+            Toastr::error('Wrong data format! Nothing was changed; the existing receipts were kept.');
             return back()->withInput();
         }
     }
@@ -681,23 +651,25 @@ class SlaughterController extends Controller
         if ($getReceipts->count() > 0) {
             foreach ($getReceipts as $receipt) {
                 $receivedQty = intval($receipt->received_qty);
-                $carcassCode = $helpers->transformToCarcassCode($receipt->item_code);
+                $existing = DB::table('qa_grading')
+                    ->where('receipt_no', $receipt->receipt_no)
+                    ->where('slaughter_date', $database_date)
+                    ->pluck('agg_no')
+                    ->all();
 
-                for ($i = 1; $i <= $receivedQty; $i++) {
-                    $exists = DB::table('qa_grading')
-                        ->where('receipt_no', $receipt->receipt_no)
-                        ->where('agg_no', $i)
-                        ->where('slaughter_date', $database_date)
-                        ->exists();
+                $rows = [];
+                foreach ($receivedQty > 0 ? array_diff(range(1, $receivedQty), $existing) : [] as $aggNo) {
+                    $rows[] = [
+                        'receipt_no' => $receipt->receipt_no,
+                        'agg_no' => $aggNo,
+                        'item_code' => $helpers->transformToCarcassCode($receipt->item_code),
+                        'slaughter_date' => $database_date,
+                    ];
+                }
 
-                    if (!$exists) {
-                        DB::table('qa_grading')->insert([
-                            'receipt_no' => $receipt->receipt_no,
-                            'agg_no'     => $i,
-                            'item_code'  => $carcassCode,
-                            'slaughter_date' => $database_date,
-                        ]);
-                    }
+                // SQL Server allows 2,100 parameters per statement
+                foreach (array_chunk($rows, 400) as $chunk) {
+                    DB::table('qa_grading')->insert($chunk);
                 }
             }
         }
@@ -785,8 +757,7 @@ class SlaughterController extends Controller
     public function slaughterSummaryReport(Request $request, Helpers $helpers)
     {
 
-        $from = date($request->from_date);
-        $to = date($request->to_date);
+        [$from, $to] = $this->reportDates($request);
 
         // One count column per system (auto) grade — the same labels the
         // grading scorecards store in qa_grading.auto_classification.
@@ -817,16 +788,13 @@ class SlaughterController extends Controller
             ->groupBy('slaughter_data.receipt_no', 'slaughter_data.vendor_no', 'slaughter_data.vendor_name', 'slaughter_data.item_code')
             ->get();
 
-        $exports = Session::put('session_export_data', $data);
-
-        return Excel::download(new SlaughterSummaryExport, 'SlaughterReportSummaryFrom-' . $request->from_date . '-To-' . $request->to_date . '.xlsx');
+        return Excel::download(new SlaughterSummaryExport($data), 'SlaughterReportSummaryFrom-' . $from . '-To-' . $to . '.xlsx');
     }
 
     public function offalsReportExport(Request $request, Helpers $helpers)
     {
 
-        $from = date($request->from_date);
-        $to = date($request->to_date);
+        [$from, $to] = $this->reportDates($request);
 
         $data = DB::table('offals')
             ->where('offals.archived', 0)
@@ -839,16 +807,13 @@ class SlaughterController extends Controller
             ->whereDate('offals.created_at', '<=', $to)
             ->get();
 
-        $exports = Session::put('session_export_data', $data);
-
-        return Excel::download(new OffalsDataExport, 'OffalsDataExportFrom-' . $request->from_date . '-To-' . $request->to_date . '.xlsx');
+        return Excel::download(new OffalsDataExport($data), 'OffalsDataExportFrom-' . $from . '-To-' . $to . '.xlsx');
     }
 
     public function offalsReportExportSummary(Request $request, Helpers $helpers)
     {
 
-        $from = date($request->from_date);
-        $to = date($request->to_date);
+        [$from, $to] = $this->reportDates($request);
 
         $data = DB::table('offals')
             ->where('offals.archived', 0)
@@ -861,11 +826,7 @@ class SlaughterController extends Controller
             ->groupBy('customers.name', 'offals.product_code','items.description')
             ->get();
 
-        // dd($data);
-
-        $exports = Session::put('session_export_data', $data);
-
-        return Excel::download(new OffalsDataExportSummary, 'OffalsDataExportSummaryFrom-' . $request->from_date . '-To-' . $request->to_date . '.xlsx');
+        return Excel::download(new OffalsDataExportSummary($data), 'OffalsDataExportSummaryFrom-' . $from . '-To-' . $to . '.xlsx');
     }
 
     public function scaleConfigs(Helpers $helpers, $section = null)
@@ -996,7 +957,7 @@ class SlaughterController extends Controller
             return redirect()->back();
         } catch (\Exception $e) {
             Toastr::error($e->getMessage(), 'Error!');
-            $helpers->CustomErrorlogger($e->getMessage(),  __FUNCTION__);
+            Log::error(__FUNCTION__ . ': ' . $e->getMessage());
             return back();
         }
     }
@@ -1010,7 +971,7 @@ class SlaughterController extends Controller
             CURLOPT_RETURNTRANSFER => true,
             CURLOPT_ENCODING => '',
             CURLOPT_MAXREDIRS => 10,
-            CURLOPT_TIMEOUT => 0,
+            CURLOPT_TIMEOUT => 30,
             CURLOPT_FOLLOWLOCATION => true,
             CURLOPT_HTTP_VERSION => CURL_HTTP_VERSION_1_1,
             CURLOPT_CUSTOMREQUEST => 'POST',
@@ -1027,9 +988,7 @@ class SlaughterController extends Controller
             $error_msg = curl_error($curl);
             info("CURL Error: {$error_msg}");
         }
-        
-        curl_close($curl);
-        // info($response);
+
         return $response;
     }
 

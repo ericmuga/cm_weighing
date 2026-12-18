@@ -166,32 +166,31 @@ class ButcheryController extends Controller
 
     public function scale3Update(Request $request)
     {
-        // dd($request->all());
-        $validatedData = $this->validate($request, [
-            'edit_product' => 'required',
-            'edit_net' => 'required|numeric',
-            'item_id' => 'required',
+        $data = $request->validate([
+            'item_id' => 'required|integer',
+            'edit_product' => 'required|exists:items,code',
+            'edit_weight' => 'required|numeric|gt:0',
+            'edit_tareweight' => 'required|numeric|min:0|lt:edit_weight',
+            'edit_no_pieces' => 'nullable|integer|min:0',
+            'edit_narration' => 'nullable|string|max:255',
         ]);
 
-        if (!$validatedData) {
-            return redirect()->back()->withErrors($validatedData)->withInput();
-        }
-
-        $manual_weight = 0;
-        if ($request->manual_weight == 'on') {
-            $manual_weight = 1;
-        }
-        $id = $request->item_id;
         try {
-            DB::table('deboning')->where('id', $id)->update([
-            'product_code'=> $request->product,
-            'scale_reading'=> $request->reading,
-            'tareweight'=> $request->tareweight,
-            'netweight'=> $request->net,
-            'process_code'=> $request->production_process_code,
-            'is_manual'=> $manual_weight,
-            'user_id' => Auth::id(),
+            // The page only offers today's entries for editing
+            $updated = DB::table('deboning')->where('id', $data['item_id'])->whereDate('created_at', today())->update([
+                'product_code' => $data['edit_product'],
+                'scale_reading' => $data['edit_weight'],
+                'tareweight' => $data['edit_tareweight'],
+                'netweight' => round($data['edit_weight'] - $data['edit_tareweight'], 2),
+                'no_of_pieces' => $data['edit_no_pieces'] ?? null,
+                'narration' => $data['edit_narration'] ?? null,
+                'updated_at' => now(),
             ]);
+
+            if (!$updated) {
+                Toastr::error('Only entries weighed today can be edited.', 'Error!');
+                return redirect()->back();
+            }
 
             Toastr::success('Deboning weight updated successfully', 'Success');
             return redirect()->back()->withInput();
