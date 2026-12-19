@@ -123,14 +123,22 @@ class SaveActionsTest extends TestCase
         $this->get('/scale/comport-list')->assertOk();
     }
 
-    public function testSmsIsPassedOnUnchanged()
+    public function testSmsCredentialsAreAddedByTheServer()
     {
         $this->useFakeServices();
-        $sms = ['SenderId' => 'CM', 'MessageParameters' => [['Number' => '254700000000', 'Text' => 'Qty: 5 & "ok"']], 'ApiKey' => 'k', 'ClientId' => 'c'];
+        config(['app.sms_sender_id' => 'CM', 'app.sms_api_key' => 'secret-key', 'app.sms_client_id' => 'client-1']);
+        $message = [['Number' => '254700000000', 'Text' => 'Qty: 5 & "ok"']];
 
-        $reply = json_decode($this->actingAs($this->user)->postJson('/slaughter/send-sms', $sms)->assertOk()->getContent(), true);
+        // Credentials sent by a browser are ignored.
+        $reply = json_decode($this->actingAs($this->user)->postJson('/slaughter/send-sms', ['MessageParameters' => $message, 'ApiKey' => 'other'])->assertOk()->getContent(), true);
 
-        $this->assertSame(['ErrorCode' => 0, 'received' => $sms, 'method' => 'POST'], $reply);
+        $this->assertSame(
+            ['SenderId' => 'CM', 'MessageParameters' => $message, 'ApiKey' => 'secret-key', 'ClientId' => 'client-1'],
+            $reply['received']
+        );
+        $this->assertSame(0, $reply['ErrorCode']);
+
+        $this->postJson('/slaughter/send-sms', ['MessageParameters' => [['Number' => 'abc', 'Text' => 'x']]])->assertStatus(422);
     }
 
     public function testScaleSettingsSaveAndRefreshTheWeighPage()
@@ -241,7 +249,9 @@ class SaveActionsTest extends TestCase
         $this->fakeBusinessCentral();
         $header = fn () => DB::connection('main')->table('CM$Purch_ Inv_ Header')->where('No_', 'PI1')->first();
 
-        $this->actingAs($this->user)->get('/slaughter/pending-etims')->assertOk()->assertSee('SET-77')->assertSee('0711222333');
+        config(['app.sms_api_key' => 'secret-key', 'app.sms_client_id' => 'client-1']);
+        $this->actingAs($this->user)->get('/slaughter/pending-etims')->assertOk()->assertSee('SET-77')->assertSee('0711222333')
+            ->assertDontSee('secret-key')->assertDontSee('client-1');
 
         $this->postJson('/slaughter/update-sms-sent-status', ['settlement_no' => 'SET-77'])->assertJson(['success' => true]);
         $this->assertEquals(1, $header()->Uncommitted);
