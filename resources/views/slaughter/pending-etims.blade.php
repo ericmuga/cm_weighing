@@ -272,9 +272,6 @@
     const sendSMS = (btnElement) => {
 
         const url = '{{ route("send_sms") }}'
-        const senderId = "{{ config('app.sms_sender_id')}}"
-        const apiKey = "{{ config('app.sms_api_key') }}"
-        const clientId = "{{ config('app.sms_client_id') }}"
         const whatsappNo = "{{ config('app.sms_whatsapp_no') }}"
 
         const sendToNo = document.getElementById('send_to_number').value;
@@ -295,10 +292,7 @@
 
         // Constructing the request body
         const requestBody = {
-            SenderId: senderId,
-            MessageParameters: messageParameters,
-            ApiKey: apiKey,
-            ClientId: clientId
+            MessageParameters: messageParameters
         };
 
         console.log(requestBody)
