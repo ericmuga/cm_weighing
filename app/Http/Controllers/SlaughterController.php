@@ -468,6 +468,12 @@ class SlaughterController extends Controller
                     'classification_code' => $request->classification_code,
                     'user_id' => Auth::id(),
                 ];
+
+                // whole carcass weighed in one go: the two sides are equal halves of the total
+                if ($request->weigh_mode === 'whole') {
+                    [$data['sideA_weight'], $data['sideB_weight']] = $this->splitEqually($request->total_weight);
+                }
+
                 DB::table('slaughter_data')->insert($data);
             } else {
                 # insert for lamb/goat
@@ -520,6 +526,15 @@ class SlaughterController extends Controller
         }
     }
 
+    /** Side A gets half of the weight (to 0.01 kg), side B the rest, so the two add up to the total. */
+    private function splitEqually($total): array
+    {
+        $cents = (int) round((float) $total * 100);
+        $a = (int) round($cents / 2);
+
+        return [$a / 100, ($cents - $a) / 100];
+    }
+
     public function edit(Request $request, Helpers $helpers)
     {
         try {
@@ -535,8 +550,8 @@ class SlaughterController extends Controller
                         'tare_weight' => $request->edit_tareweight,
                         'total_weight' => $request->edit_total,
                         'total_net' => $request->edit_net,
-                        'sideA_weight' => $request->edit_A,
-                        'sideB_weight' => $request->edit_B,
+                        'sideA_weight' => $request->edit_weigh_mode === 'whole' ? $this->splitEqually($request->edit_total)[0] : $request->edit_A,
+                        'sideB_weight' => $request->edit_weigh_mode === 'whole' ? $this->splitEqually($request->edit_total)[1] : $request->edit_B,
                         'settlement_weight' => $request->edit_settlement,
                         'classification_code' => $request->edit_classification_code,
                         'updated_at' => now(),
