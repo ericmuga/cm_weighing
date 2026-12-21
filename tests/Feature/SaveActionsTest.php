@@ -185,6 +185,39 @@ class SaveActionsTest extends TestCase
         );
     }
 
+    public function testWholeCarcassIsSplitEquallyBetweenTheSides()
+    {
+        // one hook: 200.25 kg less one 2.2 kg tare = 198.05 net, settlement 97.5% = 193.09
+        $this->send('/slaughter/weigh-save', [
+            'agg_no' => 4, 'receipt_no' => 'R1', 'item_code' => 'BG1006', 'vendor_no' => 'V1', 'vendor_name' => 'Farmer One', 'reading' => 200.25,
+            'weigh_mode' => 'whole', 'side_A' => 0, 'side_B' => 0, 'total_weight' => 200.25, 'tare_weight' => 2.2, 'total_net' => 198.05,
+            'settlement_weight' => 193.09, 'classification_code' => 'HG+170',
+        ])->assertRedirect('/customers');
+
+        $this->assertRow([
+            'agg_no' => 4, 'item_code' => 'BG1021', 'sideA_weight' => 100.13, 'sideB_weight' => 100.12, 'total_weight' => 200.25,
+            'tare_weight' => 2.2, 'total_net' => 198.05, 'settlement_weight' => 193.09, 'classification_code' => 'HG+170',
+        ], $this->latest('slaughter_data'));
+    }
+
+    public function testWholeCarcassEditKeepsTheSidesEqual()
+    {
+        $this->send('/slaughter/edit', [
+            'item_id' => $this->ids['slaughter'], 'edit_item_name' => 'High Grade', 'edit_weigh_mode' => 'whole', 'edit_tareweight' => 2,
+            'edit_A' => 150, 'edit_B' => 1, 'edit_total' => 181, 'edit_net' => 179, 'edit_settlement' => 174.52, 'edit_classification_code' => 'HG+170',
+        ])->assertRedirect('/customers')->assertSessionHasNoErrors();
+
+        $this->assertRow([
+            'tare_weight' => 2, 'sideA_weight' => 90.5, 'sideB_weight' => 90.5, 'total_weight' => 181, 'total_net' => 179, 'settlement_weight' => 174.52,
+        ], DB::table('slaughter_data')->find($this->ids['slaughter']));
+    }
+
+    public function testWeighPageOffersWholeCarcass()
+    {
+        $this->actingAs($this->user)->get('/slaughter/weigh')->assertOk()
+            ->assertSee('name="weigh_mode"', false)->assertSee('Whole carcass (split equally, one tare)')->assertSee('name="edit_weigh_mode"', false);
+    }
+
     public function testWeighEntryCanBeCorrectedAndTheOldValuesAreLogged()
     {
         $this->send('/slaughter/edit', [
