@@ -80,6 +80,18 @@
                         </button>
                     </div>
                 </div>
+                <div class="form-group text-center beef">
+                    <div class="form-check form-check-inline">
+                        <input class="form-check-input" type="radio" name="weigh_mode" id="weigh_mode_sides" value="sides"
+                            {{ old('weigh_mode', 'sides') == 'whole' ? '' : 'checked' }}>
+                        <label class="form-check-label" for="weigh_mode_sides">Separated sides (A and B)</label>
+                    </div>
+                    <div class="form-check form-check-inline">
+                        <input class="form-check-input" type="radio" name="weigh_mode" id="weigh_mode_whole" value="whole"
+                            {{ old('weigh_mode') == 'whole' ? 'checked' : '' }}>
+                        <label class="form-check-label" for="weigh_mode_whole">Whole carcass (split equally, one tare)</label>
+                    </div>
+                </div>
                 <div class="row text-center beef">
                     <div class="col-md-4">
                         <div class="form-group">
@@ -319,7 +331,7 @@
                                 <td>{{ number_format($data->sideA_weight, 2) }}</td>
                                 <td>{{ number_format($data->sideB_weight, 2) }}</td>
                                 <td>{{ number_format($data->total_weight, 2) }}</td>
-                                @if ($data->item_code == 'BG1900' || $data->item_code == 'BG1202')
+                                @if ($data->item_code == 'BG1900' || $data->item_code == 'BG1202' || abs($data->total_weight - $data->total_net - $data->tare_weight) < 0.005)
                                     <td>{{ number_format($data->tare_weight, 2) }}</td>                                    
                                 @else
                                     <td>{{ number_format(($data->tare_weight * 2), 2) }}</td>    
@@ -382,6 +394,16 @@
                             <label for="exampleInputPassword1">Vendor Name</label>
                             <input type="text" style="text-align: center" class="form-control" id="edit_vendor_name"
                                 placeholder="" readonly required>
+                        </div>
+                    </div>
+                    <div class="form-group text-center edit-beef-mode">
+                        <div class="form-check form-check-inline">
+                            <input class="form-check-input" type="radio" name="edit_weigh_mode" id="edit_mode_sides" value="sides" checked>
+                            <label class="form-check-label" for="edit_mode_sides">Separated sides (A and B)</label>
+                        </div>
+                        <div class="form-check form-check-inline">
+                            <input class="form-check-input" type="radio" name="edit_weigh_mode" id="edit_mode_whole" value="whole">
+                            <label class="form-check-label" for="edit_mode_whole">Whole carcass (split equally, one tare)</label>
                         </div>
                     </div>
                     <div class="row text-center">
@@ -493,6 +515,14 @@
             getSettlementWeight();
         });
 
+        $('input[name="weigh_mode"]').change(function () {
+            getReset();
+        });
+
+        $('input[name="edit_weigh_mode"]').change(function () {
+            getReset2();
+        });
+
         $("#receipt_no").change(function (e) {
             e.preventDefault();
             loadWeighData();
@@ -580,6 +610,12 @@
             $('#edit_tareweight').val(tare_weight);
             $('#edit_item_name').val(item_name);
 
+            // a whole carcass record had one tare taken off, separated sides two
+            var goat = item_code == 'BG1900' || item_code == 'BG1202';
+            var whole = !goat && Math.abs(parseFloat(String(total).replace(/,/g, '')) - parseFloat(net) - parseFloat(tare_weight)) < 0.005;
+            $('.edit-beef-mode').toggle(!goat);
+            $(whole ? '#edit_mode_whole' : '#edit_mode_sides').prop('checked', true);
+
             $('#editModal').modal('show');
         });
 
@@ -603,6 +639,22 @@
             $('.beef').show();
             $('.goats').hide();
         }
+    }
+
+    // whole carcass: weighed in one go on one hook, the weight split equally between side A and side B
+    function isWholeCarcass() {
+        return $('#weigh_mode_whole').is(':checked');
+    }
+
+    function isWholeCarcassEdit() {
+        return $('#edit_mode_whole').is(':checked');
+    }
+
+    // side A gets half (rounded to 0.01), side B the rest, so the two always add up to the reading
+    function splitEqually(reading) {
+        var cents = Math.round(parseFloat(reading) * 100) || 0;
+        var a = Math.round(cents / 2);
+        return [(a / 100).toFixed(2), ((cents - a) / 100).toFixed(2)];
     }
 
     function getScaleReading() {
@@ -843,6 +895,11 @@
         if ($('#item_code').val() == 'BG1101' || $('#item_code').val() == 'BG1201') {
             $('#total_weight2').val(reading);
 
+        } else if (isWholeCarcass()) {
+            var halves = splitEqually(reading);
+            $('#side_A').val(halves[0]);
+            $('#side_B').val(halves[1]);
+
         } else {
             var side_a = $('#side_A').val();
             var side_b = $('#side_B').val();
@@ -864,6 +921,11 @@
 
         if (item == 'BG1900' || item == 'BG1202') {
             $('#edit_total').val(reading2);
+
+        } else if (isWholeCarcassEdit()) {
+            var halves = splitEqually(reading2);
+            $('#edit_A').val(halves[0]);
+            $('#edit_B').val(halves[1]);
 
         } else {
             var side_a = $('#edit_A').val();
@@ -922,7 +984,7 @@
 
         } else {
             var total_gross = $('#total_weight').val();
-            tareweight = tareweight * 2;
+            tareweight = isWholeCarcass() ? tareweight * 1 : tareweight * 2;
         }
 
         var net = total_gross - tareweight;
@@ -940,7 +1002,7 @@
             tareweight = tareweight;
 
         } else {
-            tareweight = tareweight * 2;
+            tareweight = isWholeCarcassEdit() ? tareweight * 1 : tareweight * 2;
         }
 
         var new_net = total_gross - tareweight;
