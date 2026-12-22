@@ -218,6 +218,22 @@ class SaveActionsTest extends TestCase
             ->assertSee('name="weigh_mode"', false)->assertSee('Whole carcass (split equally, one tare)')->assertSee('name="edit_weigh_mode"', false);
     }
 
+    public function testWeighPageOffersEveryTareWeightInBothLists()
+    {
+        $tares = ['1.5', '1.8', '1.9', '2.0', '2.2', '3.0', '4.4'];
+        $xpath = fn ($html) => new \DOMXPath(tap(new \DOMDocument(), fn ($d) => @$d->loadHTML($html)));
+        $values = fn ($x, $name) => array_map(fn ($o) => $o->getAttribute('value'), iterator_to_array($x->query("//select[@name='$name']/option")));
+
+        $x = $xpath($this->actingAs($this->user)->get('/slaughter/weigh')->assertOk()->getContent());
+        $this->assertSame($tares, $values($x, 'tare_weight'));
+        $this->assertSame($tares, $values($x, 'edit_tareweight'));
+        $this->assertSame('1.5', $x->query("//select[@name='tare_weight']/option[@selected]")->item(0)->getAttribute('value'));
+
+        // after a failed save the tare that was picked stays selected
+        $x = $xpath($this->withSession(['_old_input' => ['tare_weight' => '4.4']])->get('/slaughter/weigh')->getContent());
+        $this->assertSame('4.4', $x->query("//select[@name='tare_weight']/option[@selected]")->item(0)->getAttribute('value'));
+    }
+
     public function testWeighEntryCanBeCorrectedAndTheOldValuesAreLogged()
     {
         $this->send('/slaughter/edit', [
