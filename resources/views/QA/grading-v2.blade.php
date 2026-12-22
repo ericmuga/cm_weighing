@@ -165,6 +165,7 @@
                             {{ $status ? $status : '' }} entries</small></span></h1>
                 <div class="small text-muted mb-2">
                     <span class="mr-3"><span class="qa-legend-swatch"></span>Waiting for parameters — QA saved some, the system needs the rest to grade</span>
+                    <span class="mr-3"><i class="fas fa-lock text-secondary mr-1"></i>Locked {{ $editMinutes }} minutes after first grading{{ $canReopen ? ' — you can reopen it' : ' — ask a grading approver to reopen it' }}</span>
                     <span><span class="badge badge-dark mr-1">heavy</span>Beef over {{ rtrim(rtrim(number_format($beefHeavyKg, 1, '.', ''), '0'), '.') }}kg — graded as the top weight band, please check</span>
                 </div>
                 <div class="table-responsive">
@@ -184,6 +185,7 @@
                                 <th>Auto Suggestion</th>
                                 <th>Downgraded?</th>
                                 <th>Slaughter Date</th>
+                                <th>Graded By</th>
                             </tr>
                         </thead>
                         <tfoot>
@@ -201,6 +203,7 @@
                                 <th>Auto Suggestion</th>
                                 <th>Downgraded?</th>
                                 <th>Slaughter Date</th>
+                                <th>Graded By</th>
                             </tr>
                         </tfoot>
                         <tbody>
@@ -235,7 +238,10 @@
         .' data-meat_color="'.($data->meat_color ?? '').'"'
         .' data-bruising="'.($data->bruising ?? '').'"'
         .' data-muscle="'.($data->muscle_conformation ?? '').'"'
-        .' data-narration="'.e($data->narration ?? '').'"';
+        .' data-narration="'.e($data->narration ?? '').'"'
+        .' data-dead="'.($data->dead_before_slaughter === null ? '' : (int) $data->dead_before_slaughter).'"'
+        .' data-locked="'.($data->locked ? 1 : 0).'"'
+        .' data-closes_at="'.e($data->closes_at ?? '').'"';
 @endphp
 
                                     @if($data->qa_classification == null && !$data->settlement_weight)
@@ -247,8 +253,12 @@
                                             <i class="fas fa-clipboard-check"></i> QA pending <i class="fas fa-arrow-right"></i></a>
                                         </td>
                                     @else
-                                        <td {!! $tdAttrs !!}><a href="#" class="text-success">
-                                            <i class="fas fa-check-circle"></i> graded <i class="fas fa-arrow-right"></i></a>
+                                        <td {!! $tdAttrs !!}>
+                                            @if($data->locked)
+                                                <a href="#" class="text-secondary" title="Locked at {{ $data->closes_at }}"><i class="fas fa-lock"></i> graded, locked</a>
+                                            @else
+                                                <a href="#" class="text-success" title="Can be changed until {{ $data->closes_at }}"><i class="fas fa-check-circle"></i> graded <i class="fas fa-arrow-right"></i></a>
+                                            @endif
                                         </td>
                                     @endif
 
@@ -271,7 +281,9 @@
                                     @elseif($data->qa_classification == 9)
                                         <td>Standard</td>
                                     @elseif($data->qa_classification == 10)
-                                        <td class="text-danger font-weight-bold">Condemned</td>
+                                        <td class="text-danger font-weight-bold">Condemned
+                                            @if($data->dead_before_slaughter)<div class="small font-weight-normal">Dead before slaughter</div>@endif
+                                        </td>
                                     @else
                                         <td>---</td>
                                     @endif
@@ -309,6 +321,24 @@
                                     @endif
 
                                     <td>{{ date('d-m-Y', strtotime($data->slaughter_date)) }}</td>
+                                    @php $lines = $history[$data->id] ?? collect(); @endphp
+                                    <td class="graded-by-cell" data-id="{{ $data->id }}">
+                                        <span class="graded-by-name">{{ $data->graded_by_name ?? ($data->graded_by ? '#'.$data->graded_by : '--') }}</span>
+                                        <details class="small grading-history" @if($lines->isEmpty()) hidden @endif>
+                                            <summary><span class="history-count">{{ $lines->count() }}</span> change(s)</summary>
+                                            <ul class="pl-3 mb-0">
+                                                @foreach($lines as $line)
+                                                    <li>{{ \Carbon\Carbon::parse($line->created_at)->format('d-m H:i') }} {{ $line->username ?? '?' }}:
+                                                        @if($line->action === 'reopened')
+                                                            <em>reopened</em>
+                                                        @else
+                                                            {{ $line->action }} {{ $classNames[$line->qa_classification] ?? '--' }}{{ $line->dead_before_slaughter ? ' (dead before slaughter)' : '' }}
+                                                        @endif
+                                                    </li>
+                                                @endforeach
+                                            </ul>
+                                        </details>
+                                    </td>
                                 </tr>
                             @endforeach
                         </tbody>
@@ -425,6 +455,17 @@
                             
                         </select>
                         <small id="autoGradeHint" class="form-text text-muted"></small>
+                    </div>
+                    <div class="form-group" id="deadBeforeSlaughterGroup" style="display:none">
+                        <label class="col-form-label d-block">Condemned: was the animal dead before slaughter?</label>
+                        <div class="form-check form-check-inline">
+                            <input class="form-check-input params" type="radio" name="dead_before_slaughter" id="dead_yes" value="1">
+                            <label class="form-check-label" for="dead_yes">Yes, dead before slaughter</label>
+                        </div>
+                        <div class="form-check form-check-inline">
+                            <input class="form-check-input params" type="radio" name="dead_before_slaughter" id="dead_no" value="0">
+                            <label class="form-check-label" for="dead_no">No</label>
+                        </div>
                     </div>
                     <div class="form-group">
                         <label for="exampleInputIdNumber">Narration (<em>optional</em>) </label>
@@ -894,8 +935,67 @@
 
         $('#dentition, #fat_cover, #fat_color, #meat_color, #bruising, #muscle').on('change', updateAutoGradePreview);
 
+        // Condemned asks whether the animal was dead before slaughter (saved as a note with the grade).
+        function toggleDeadQuestion() {
+            var condemned = $('#fat_group').val() === '10';
+            $('#deadBeforeSlaughterGroup').toggle(condemned);
+            $('input[name="dead_before_slaughter"]').prop('required', condemned);
+            if (!condemned) {
+                $('input[name="dead_before_slaughter"]').prop('checked', false);
+            }
+        }
+        $('#fat_group').on('change', toggleDeadQuestion);
+
+        var CAN_REOPEN = @json($canReopen);
+        var REOPEN_URL = "{{ url('QA/grading/__ID__/reopen') }}";
+
+        // A locked carcass: approvers and IT may reopen it, everyone else is told whom to ask.
+        function reopenThenGrade($td) {
+            var aggNo = $td.data('agg_no');
+            if (!CAN_REOPEN) {
+                toastr.warning('Carcass no. ' + aggNo + ' was locked at ' + $td.data('closes_at') + '. Ask a grading approver to reopen it.', 'Locked');
+                return;
+            }
+            if (!confirm('Carcass no. ' + aggNo + ' was locked at ' + $td.data('closes_at') + '. Reopen it for regrading?')) {
+                return;
+            }
+            $.ajax({
+                url: REOPEN_URL.replace('__ID__', $td.data('id')),
+                type: 'POST',
+                dataType: 'json',
+                headers: { 'X-CSRF-TOKEN': $('meta[name="csrf-token"]').attr('content'), 'X-Requested-With': 'XMLHttpRequest' },
+                success: function (response) {
+                    $td.data('locked', 0).attr('data-locked', '0').data('closes_at', response.closes_at);
+                    $td.find('a').attr('class', 'text-success').attr('title', 'Can be changed until ' + response.closes_at)
+                        .html('<i class="fas fa-check-circle"></i> graded <i class="fas fa-arrow-right"></i>');
+                    addHistoryLine($td.data('id'), 'reopened');
+                    toastr.success(response.message, 'Reopened');
+                    $td.trigger('click');
+                },
+                error: function (xhr) {
+                    toastr.error((xhr.responseJSON && xhr.responseJSON.message) || 'Could not reopen', 'Error');
+                }
+            });
+        }
+
+        function addHistoryLine(id, text) {
+            var $cell = $('td.graded-by-cell[data-id="' + id + '"]');
+            var now = new Date();
+            var pad = function (n) { return (n < 10 ? '0' : '') + n; };
+            var stamp = pad(now.getDate()) + '-' + pad(now.getMonth() + 1) + ' ' + pad(now.getHours()) + ':' + pad(now.getMinutes());
+            var $details = $cell.find('details.grading-history').prop('hidden', false);
+            $details.find('ul').append($('<li>').text(stamp + ' ' + CURRENT_USER + ': ' + text));
+            $details.find('.history-count').text($details.find('li').length);
+        }
+        var CURRENT_USER = @json(Auth::user()->username ?? '');
+
         $("body").on("click", ".gradingShow", function (a) {
             a.preventDefault();
+
+            if (String($(this).data('locked')) === '1') {
+                reopenThenGrade($(this));
+                return;
+            }
 
             currentGradingRow = $(this).closest('tr');
 
@@ -971,6 +1071,13 @@
             setSelect('#bruising',   savedBruising);
             setSelect('#muscle',     savedMuscle);
 
+            var savedDead = $(this).data('dead');
+            $('input[name="dead_before_slaughter"]').prop('checked', false);
+            toggleDeadQuestion();
+            if (savedDead !== undefined && savedDead !== '') {
+                $('input[name="dead_before_slaughter"][value="' + savedDead + '"]').prop('checked', true);
+            }
+
             $('#gradingShow').modal('show');
         });
 
@@ -1014,14 +1121,23 @@
                         $gradingTd.find('a')
                             .attr('class', 'text-success')
                             .html('<i class="fas fa-check-circle"></i> graded <i class="fas fa-arrow-right"></i>');
-                        $gradingTd.next('td').text(savedClassText);
+                        var $classTd = $gradingTd.next('td').text(savedClassText);
+                        if (response.dead_before_slaughter === 1) {
+                            $classTd.append($('<div class="small font-weight-normal">').text('Dead before slaughter'));
+                        }
+                        if (!$gradingTd.data('closes_at')) {
+                            $gradingTd.data('closes_at', '{{ $editMinutes }} min from now');
+                        }
+                        $gradingTd.closest('tr').find('.graded-by-name').text(response.graded_by);
+                        addHistoryLine(savedRowId, 'graded ' + savedClassText + (response.dead_before_slaughter === 1 ? ' (dead before slaughter)' : ''));
 
                         // Keep the saved values on the row so reopening it shows them
                         $gradingTd.data({
                             classification: $('#fat_group').val(), dentition: $('#dentition').val(),
                             fat_cover: $('#fat_cover').val(), fat_color: $('#fat_color').val(),
                             meat_color: $('#meat_color').val(), bruising: $('#bruising').val(),
-                            muscle: $('#muscle').val(), narration: $('#narration').val()
+                            muscle: $('#muscle').val(), narration: $('#narration').val(),
+                            dead: response.dead_before_slaughter === null || response.dead_before_slaughter === undefined ? '' : response.dead_before_slaughter
                         });
 
                         // Update the Auto Suggestion cell from what the server just computed

@@ -37,6 +37,8 @@ class QAGradingReportExport implements FromCollection, WithHeadings
             'Verdict 1',
             'Verdict 2',
             'Narration',
+            'Graded By',
+            'First Graded At',
         ];
     }
 }

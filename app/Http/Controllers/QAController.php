@@ -6,14 +6,17 @@ use App\Exports\QAGradingReportExport;
 use App\Exports\SlaughterGradingReportExport;
 use App\Models\CarcassGradingService;
 use App\Models\Helpers;
+use App\Models\GradingLock;
 use App\Models\GradingSetting;
 use App\Models\LambGradingService;
+use App\Models\User;
 use Brian2694\Toastr\Facades\Toastr;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Mail;
 use Maatwebsite\Excel\Facades\Excel;
 
 class QAController extends Controller
@@ -107,12 +110,13 @@ class QAController extends Controller
         $toDate = $selectedDate ?? today();
 
         $grading_data = DB::table('qa_grading as a')
-            ->select('a.*', 'b.vendor_no', 'ct.description', 'c.settlement_weight', 'c.agg_no as slaughter_agg_no', 'c.classification_code as weigh_classification_code')
+            ->select('a.*', 'b.vendor_no', 'ct.description', 'c.settlement_weight', 'c.agg_no as slaughter_agg_no', 'c.classification_code as weigh_classification_code', 'gu.username as graded_by_name')
             ->join(DB::raw('(SELECT DISTINCT receipt_no, slaughter_date, vendor_no FROM receipts) as b'), function ($join) {
                 $join->on('a.receipt_no', '=', 'b.receipt_no')
                     ->on('a.slaughter_date', '=', 'b.slaughter_date');
             })
             ->leftJoin('carcass_types as ct', 'a.item_code', '=', 'ct.code')
+            ->leftJoin('users as gu', 'gu.id', '=', 'a.graded_by')
             ->leftJoin('slaughter_data as c', function ($join) {
                 // Deliberately NOT matched on item_code: it's computed
                 // independently on each side (receipt-declared vs. what the
@@ -136,7 +140,25 @@ class QAController extends Controller
                     'dentition' => $row->dentition, 'fat_cover' => $row->fat_cover, 'fat_color' => $row->fat_color,
                     'meat_color' => $row->meat_color, 'bruising' => $row->bruising, 'muscle' => $row->muscle_conformation,
                 ], $row->graded_by !== null);
+                $closes = GradingLock::closesAt($row);
+                $row->locked = GradingLock::isLocked($row);
+                $row->closes_at = $closes?->format('d-m-Y H:i');
             });
+
+        // Every grade, regrade and reopening of the carcasses on the page, oldest first.
+        $history = DB::table('qa_grading_history as h')
+            ->leftJoin('users as u', 'u.id', '=', 'h.user_id')
+            ->whereIn('h.qa_grading_id', function ($q) use ($fromDate, $toDate) {
+                $q->select('id')->from('qa_grading')
+                    ->whereDate('slaughter_date', '>=', $fromDate)
+                    ->whereDate('slaughter_date', '<=', $toDate);
+            })
+            ->orderBy('h.id')
+            ->select('h.qa_grading_id', 'h.action', 'h.qa_classification', 'h.dead_before_slaughter', 'h.narration', 'h.created_at', 'u.username')
+            ->get()
+            ->groupBy('qa_grading_id');
+        $canReopen = GradingLock::canReopen(Auth::user()->username ?? null);
+        $editMinutes = GradingLock::minutes();
 
         // Metrics bar is one day's numbers (the selected day, else today),
         // regardless of the status filter.
@@ -177,12 +199,105 @@ class QAController extends Controller
 
         $beefHeavyKg = GradingSetting::get('beef_max_weight');
 
-        return view('QA.grading-v2', compact('title', 'helpers', 'grading_data', 'unmatched_weighins', 'metrics', 'status', 'singleDay', 'metricsDate', 'beefHeavyKg'));
+        $classNames = self::CLASS_NAMES;
+
+        return view('QA.grading-v2', compact('title', 'helpers', 'grading_data', 'unmatched_weighins', 'metrics', 'status', 'singleDay', 'metricsDate', 'beefHeavyKg', 'history', 'canReopen', 'editMinutes', 'classNames'));
+    }
+
+    /** QA classification id => name, as the grading page and report show it. */
+    private const CLASS_NAMES = [1 => 'Premium', 2 => 'High Grade', 3 => 'Commercial', 4 => 'Poor C', 5 => '1st Grade', 6 => '2nd Grade', 7 => 'Class R', 8 => 'FAQ', 9 => 'Standard', 10 => 'Condemned'];
+
+    /**
+     * Reopen a locked carcass for another edit window. Approvers and IT users only; when an IT
+     * user who is not also an approver does it, every approver is emailed.
+     */
+    public function reopenGrading(Request $request, int $id)
+    {
+        $user = Auth::user();
+        abort_unless(GradingLock::canReopen($user->username ?? null), 403, 'Only the grading approvers or IT can reopen a carcass.');
+
+        $row = DB::table('qa_grading')->where('id', $id)->first();
+        abort_if($row === null, 404);
+
+        $until = now()->addMinutes(GradingLock::minutes());
+        if (GradingLock::isLocked($row)) {
+            DB::transaction(function () use ($row, $until, $user) {
+                DB::table('qa_grading')->where('id', $row->id)->update(['reopened_until' => $until]);
+                $this->recordHistory($row->id, 'reopened', $row, $user->id);
+            });
+
+            if (! GradingLock::isApprover($user->username)) {
+                $this->tellApprovers($row, $user, $until);
+            }
+        } else {
+            $until = GradingLock::closesAt($row) ?? $until;
+        }
+
+        $message = "Carcass no. {$row->agg_no} ({$row->receipt_no}) can be graded until " . $until->format('H:i');
+        if ($request->ajax() || $request->wantsJson()) {
+            return response()->json(['success' => true, 'message' => $message, 'closes_at' => $until->format('d-m-Y H:i')]);
+        }
+
+        Toastr::success($message, 'Reopened');
+        return back();
+    }
+
+    /** Email every approver that an IT user reopened a carcass. A mail failure never stops the reopening. */
+    private function tellApprovers(object $row, User $by, \Carbon\Carbon $until): void
+    {
+        $emails = User::whereIn('username', config('grading.approvers', []))
+            ->whereNotNull('email')->pluck('email')->filter()->unique()->values()->all();
+        if (! $emails) {
+            Log::warning("Carcass {$row->receipt_no}/{$row->agg_no} was reopened by {$by->username}, but no approver has an email address");
+
+            return;
+        }
+
+        $grade = self::CLASS_NAMES[$row->qa_classification] ?? '--';
+        $body = "{$by->username} (IT) reopened the grading of carcass no. {$row->agg_no}, receipt {$row->receipt_no}, "
+            . 'slaughtered on ' . \Carbon\Carbon::parse($row->slaughter_date)->format('d-m-Y') . ".\n"
+            . "Current grade: {$grade}.\n"
+            . 'QA can change the grade until ' . $until->format('d-m-Y H:i') . ". Every change is listed under \"Graded by\" on the grading page.";
+
+        try {
+            Mail::to($emails)->send(new \App\Mail\GradingReopened("Grading reopened by IT: carcass {$row->agg_no}, receipt {$row->receipt_no}", $body));
+        } catch (\Throwable $e) {
+            Log::error('Could not email the grading approvers: ' . $e->getMessage());
+        }
+    }
+
+    /** One line of a carcass's grading history, from the values it has now. */
+    private function recordHistory(int $gradingId, string $action, object $values, ?int $userId): void
+    {
+        DB::table('qa_grading_history')->insert([
+            'qa_grading_id' => $gradingId,
+            'action' => $action,
+            'qa_classification' => $values->qa_classification ?? null,
+            'classification_code' => $values->classification_code ?? null,
+            'dentition' => $values->dentition ?? null,
+            'fat_cover' => $values->fat_cover ?? null,
+            'fat_color' => $values->fat_color ?? null,
+            'meat_color' => $values->meat_color ?? null,
+            'bruising' => $values->bruising ?? null,
+            'muscle_conformation' => $values->muscle_conformation ?? null,
+            'dead_before_slaughter' => $values->dead_before_slaughter ?? null,
+            'narration' => isset($values->narration) ? mb_substr((string) $values->narration, 0, 255) : null,
+            'user_id' => $userId,
+            'created_at' => now(),
+        ]);
     }
 
     public function updateGrading(Request $request, Helpers $helpers)
     {
         try {
+            // Same one-hour rule as the scorecard page: approvers and IT may still change an older grade.
+            $gradedAt = DB::table('slaughter_data')->where('id', $request->item_id)->value('graded_at');
+            if ($gradedAt && now()->greaterThanOrEqualTo(\Carbon\Carbon::parse($gradedAt)->addMinutes(GradingLock::minutes()))
+                && ! GradingLock::canReopen(Auth::user()->username ?? null)) {
+                Toastr::error("Carcass no. {$request->agg_no} was graded more than " . GradingLock::minutes() . ' minutes ago. Ask a grading approver to change it.', 'Locked');
+                return back();
+            }
+
             DB::transaction(function () use ($request, $helpers) {
                 DB::table('slaughter_data')
                     ->where('id', $request->item_id)
@@ -616,6 +731,18 @@ class QAController extends Controller
 
     public function updateGradingV2(Request $request, Helpers $helpers)
     {
+        // A condemned carcass must say whether the animal was dead before slaughter.
+        $condemned = (int) $request->fat_group === CarcassGradingService::CONDEMNED;
+        if ($condemned && ! in_array((string) $request->dead_before_slaughter, ['0', '1'], true)) {
+            $message = 'Condemned: please answer whether the animal was dead before slaughter.';
+            if ($request->ajax()) {
+                return response()->json(['success' => false, 'message' => $message], 422);
+            }
+            Toastr::error($message, 'Error!');
+            return back();
+        }
+        $deadBeforeSlaughter = $condemned ? (int) $request->dead_before_slaughter : null;
+
         try {
             $autoGrading = [
                 'verdict1' => null,
@@ -632,8 +759,12 @@ class QAController extends Controller
             $scorecard = null;
             $itemCode = null;
 
-            DB::transaction(function () use ($request, $helpers, &$autoGrading, &$classificationCode, &$receiptNo, &$aggNo, &$day, &$scorecard, &$itemCode) {
-                $existing = DB::table('qa_grading')->where('id', $request->item_id)->first();
+            DB::transaction(function () use ($request, $helpers, $deadBeforeSlaughter, &$autoGrading, &$classificationCode, &$receiptNo, &$aggNo, &$day, &$scorecard, &$itemCode) {
+                $existing = DB::table('qa_grading')->where('id', $request->item_id)->lockForUpdate()->first();
+                if ($existing && GradingLock::isLocked($existing)) {
+                    abort(423, "Carcass no. {$existing->agg_no} was locked at " . GradingLock::closesAt($existing)->format('H:i')
+                        . '. Ask a grading approver to reopen it.');
+                }
                 $itemCode = $existing->item_code ?? null;
                 $receiptNo = $existing->receipt_no ?? null;
                 $aggNo = $existing->agg_no ?? null;
@@ -684,7 +815,9 @@ class QAController extends Controller
                         'meat_color' => $request->meat_color,
                         'bruising' => $request->bruising,
                         'muscle_conformation' => $request->muscle,
+                        'dead_before_slaughter' => $deadBeforeSlaughter,
                         'graded_by' => Auth::id(),
+                        'first_graded_at' => $existing && $existing->first_graded_at ? $existing->first_graded_at : now(),
                         // Shadow mode: record what the scorecard computed alongside
                         // whatever QA actually saved, without overriding their choice.
                         'verdict1' => $autoGrading['verdict1'],
@@ -703,6 +836,11 @@ class QAController extends Controller
 
                 $desc = 'new fat_group:' . $request->fat_group . ', narration: ' . $request->narration;
                 $helpers->insertChangeDataLogs('qa_grading', $request->item_id, '3', $desc);
+
+                if ($existing) {
+                    $saved = DB::table('qa_grading')->where('id', $existing->id)->first();
+                    $this->recordHistory($existing->id, $existing->graded_by === null ? 'graded' : 'regraded', $saved, Auth::id());
+                }
             });
 
             // Recompute is_downgraded now that QA's classification is saved —
@@ -714,6 +852,9 @@ class QAController extends Controller
                     'success'          => true,
                     'message'          => "Carcass no. {$request->agg_no} graded successfully",
                     'is_downgraded'    => $isDowngraded,
+                    'graded_by'        => Auth::user()->username,
+                    'graded_at'        => now()->format('d-m-Y H:i'),
+                    'dead_before_slaughter' => $deadBeforeSlaughter,
                     'auto_classification'      => $autoGrading['classification'],
                     'auto_classification_label' => $scorecard ? $scorecard::label($autoGrading['classification']) : '--',
                     'is_indeterminate' => $autoGrading['is_indeterminate'],
@@ -729,6 +870,13 @@ class QAController extends Controller
 
             Toastr::success("Carcass no. {$request->agg_no} graded successfully", 'Success');
             return redirect()->back();
+        } catch (\Symfony\Component\HttpKernel\Exception\HttpExceptionInterface $e) {
+            if ($request->ajax()) {
+                return response()->json(['success' => false, 'message' => $e->getMessage()], $e->getStatusCode());
+            }
+
+            Toastr::error($e->getMessage(), 'Locked');
+            return back();
         } catch (\Exception $e) {
             Log::error($e->getMessage());
 
@@ -765,6 +913,7 @@ class QAController extends Controller
                      ->on('sd.receipt_no', '=', 'a.receipt_no')
                      ->on(DB::raw('CAST(sd.created_at AS DATE)'), '=', 'a.slaughter_date');
             })
+            ->leftJoin('users as gu', 'gu.id', '=', 'a.graded_by')
             ->whereBetween(DB::raw('CAST(a.slaughter_date AS DATE)'), [$from, $to])
             ->when($vendorNos, fn ($q) => $q->whereIn('r.vendor_no', $vendorNos))
             ->orderBy('a.receipt_no')->orderBy('a.agg_no')
@@ -772,7 +921,7 @@ class QAController extends Controller
                      'sd.settlement_weight', 'a.dentition', 'a.fat_cover', 'a.fat_color',
                      'a.meat_color', 'a.bruising', 'a.muscle_conformation', 'a.qa_classification',
                      'sd.classification_code as weigh_classification_code', 'a.auto_classification', 'a.verdict1', 'a.verdict2',
-                     'a.narration')
+                     'a.narration', 'a.dead_before_slaughter', 'gu.username as graded_by_name', 'a.first_graded_at')
             ->get()
             ->map(fn($row) => [
                 $row->vendor_no,
@@ -799,7 +948,9 @@ class QAController extends Controller
                 // tier. Requested by UAT to help trace HighGrade/FAQ ties.
                 $row->verdict1                          ?? '--',
                 $row->verdict2                          ?? '--',
-                $row->narration                         ?? '',
+                trim(($row->dead_before_slaughter ? 'Dead before slaughter. ' : '') . ($row->narration ?? '')),
+                $row->graded_by_name                    ?? '',
+                $row->first_graded_at ? \Carbon\Carbon::parse($row->first_graded_at)->format('d-m-Y H:i') : '',
             ]);
 
         return Excel::download(new QAGradingReportExport($rows), "QA-Grading-Report-{$from}-to-{$to}.xlsx");
