@@ -24,26 +24,44 @@ class QAGradingApiTest extends TestCase
         ]);
     }
 
-    private function fetch(array $query)
+    private function fetch(array $body)
     {
-        return $this->getJson($this->url . '?' . http_build_query($query), ['X-API-Key' => 'secret']);
+        return $this->postJson($this->url, $body, ['X-API-Key' => 'secret']);
     }
 
     public function testRejectsMissingOrWrongKey()
     {
-        $this->getJson($this->url . '?from_date=' . today()->toDateString())->assertStatus(401);
-        $this->getJson($this->url . '?from_date=' . today()->toDateString(), ['X-API-Key' => 'nope'])->assertStatus(401);
+        $this->postJson($this->url, ['from_date' => today()->toDateString()])->assertStatus(401);
+        $this->postJson($this->url, ['from_date' => today()->toDateString()], ['X-API-Key' => 'nope'])->assertStatus(401);
     }
 
     public function testRejectsEveryCallWhenNoKeyIsConfigured()
     {
         config(['services.bc_api.key' => '']);
-        $this->getJson($this->url . '?from_date=' . today()->toDateString(), ['X-API-Key' => ''])->assertStatus(401);
+        $this->postJson($this->url, ['from_date' => today()->toDateString()], ['X-API-Key' => ''])->assertStatus(401);
     }
 
     public function testRequiresFromDate()
     {
         $this->fetch([])->assertStatus(422);
+    }
+
+    public function testGetIsNotSupported()
+    {
+        $this->getJson($this->url, ['X-API-Key' => 'secret'])->assertStatus(405);
+    }
+
+    public function testPageCanBeSelectedInTheRequestBody()
+    {
+        DB::table('qa_grading')->insert([
+            'receipt_no' => 'R1', 'agg_no' => 2, 'item_code' => 'BG1021', 'slaughter_date' => today(),
+        ]);
+
+        $response = $this->fetch(['from_date' => today()->toDateString(), 'per_page' => 1, 'page' => 2])
+            ->assertOk()
+            ->assertJsonPath('meta.total', 2)
+            ->assertJsonPath('meta.current_page', 2);
+        $this->assertEquals(2, $response->json('data.0.agg_no'));
     }
 
     public function testReturnsGradingWithDescriptionsAndJoins()
