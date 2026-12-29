@@ -15,7 +15,7 @@ use Illuminate\Support\Facades\Route;
 */
 
 Route::middleware('api.key')->group(function () {
-    Route::get('/qa/grading', [\App\Http\Controllers\Api\QAGradingApiController::class, 'index']);
+    Route::post('/qa/grading', [\App\Http\Controllers\Api\QAGradingApiController::class, 'index']);
 });
 
 Route::middleware('auth:api')->get('/user', function (Request $request) {

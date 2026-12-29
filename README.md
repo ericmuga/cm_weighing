@@ -7,6 +7,26 @@
 <a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/l/laravel/framework" alt="License"></a>
 </p>
 
+## QA grading API
+
+Send `POST /api/qa/grading` with `Content-Type: application/json` and
+`X-API-Key` set to the configured `BC_API_KEY`:
+
+```json
+{
+  "from_date": "2026-12-01",
+  "to_date": "2026-12-29",
+  "receipt_no": "RC0003884",
+  "vendor_no": "VENDOR001",
+  "per_page": 500,
+  "page": 1
+}
+```
+
+Only `from_date` is required. `to_date` defaults to `from_date`; receipt and
+vendor filters accept comma-separated values. Pagination defaults to 500
+records per page (maximum 1000). The response contains `data` and `meta`.
+
 ## About Laravel
 
 Laravel is a web application framework with expressive, elegant syntax. We believe development must be an enjoyable and creative experience to be truly fulfilling. Laravel takes the pain out of development by easing common tasks used in many web projects, such as:
